@@ -373,13 +373,27 @@ function FetchOrderModal({ order, onClose, onConfirm }) {
 export default function Billing({ tabId, isActive }) {
   const navigate = useNavigate();
   const { shop } = useAuth();
-  const { closeTab, closeTabAndSwitch } = useTabs();
+  const { closeTab, closeTabAndSwitch, tabs } = useTabs();
   const { registerBillingListener, triggerScanAlert } = useBarcode();
   const searchRef = useRef(null);
   const searchWrapRef = useRef(null);
 
+  const currentTab = tabs?.find(t => t.id === tabId);
+  const searchParams = useMemo(() => {
+    if (currentTab?.path && currentTab.path.includes('?')) {
+      return new URLSearchParams(currentTab.path.split('?')[1]);
+    }
+    return new URLSearchParams(window.location.search);
+  }, [currentTab?.path]);
+
+  const isEdit = searchParams.get('edit') === 'true' || Boolean(tabId && tabId.startsWith('edit-bill-'));
+  const editBillId = searchParams.get('bill_id') || (tabId && tabId.startsWith('edit-bill-') ? tabId.replace('edit-bill-', '') : null);
+  const editType = searchParams.get('type') || 'Invoice';
+
   /* ─── Modal State ─── */
-  const [showModal, setShowModal] = useState(true);
+  const [showModal, setShowModal] = useState(!isEdit);
+  const [loadingBill, setLoadingBill] = useState(isEdit);
+  const [showDetachOrderModal, setShowDetachOrderModal] = useState(false);
   const [metalType, setMetalType] = useState('');
   const [billType, setBillType] = useState('');
   const [isIgst, setIsIgst] = useState(false);
@@ -387,7 +401,6 @@ export default function Billing({ tabId, isActive }) {
   /* ─── Customer Warning Modal State ─── */
   const [showCustWarning, setShowCustWarning] = useState(false);
   const [pendingAction, setPendingAction] = useState(null); // 'save' | 'print'
-
 
   /* ─── Bill Info ─── */
   const [billDate, setBillDate] = useState(new Date().toISOString().split('T')[0]);
@@ -501,7 +514,9 @@ export default function Billing({ tabId, isActive }) {
   }, [searchQ, metalType]);
 
   /* ─── Old Exchange ─── */
-  const [oldSettlementMode, setOldSettlementMode] = useState('none');
+  const [useOldWeight, setUseOldWeight] = useState(false);
+  const [useOldDirect, setUseOldDirect] = useState(false);
+  const [useOldVoucher, setUseOldVoucher] = useState(false);
   const [oldWeight, setOldWeight] = useState('');
   const [oldDeductPct, setOldDeductPct] = useState('10');
   const [oldValueDirect, setOldValueDirect] = useState('');
@@ -510,6 +525,20 @@ export default function Billing({ tabId, isActive }) {
   const [oldVoucherRateMode, setOldVoucherRateMode] = useState('saved');
   const [oldVoucherError, setOldVoucherError] = useState(null);
   const [oldVoucherLoading, setOldVoucherLoading] = useState(false);
+
+  const oldSettlementMode = (() => {
+    if (billType === 'Invoice') {
+      if (useOldDirect && useOldVoucher) return 'both';
+      if (useOldVoucher) return 'voucher';
+      if (useOldDirect) return 'value';
+      return 'none';
+    } else {
+      if (useOldDirect && useOldWeight) return 'both';
+      if (useOldWeight) return 'weight';
+      if (useOldDirect) return 'value';
+      return 'none';
+    }
+  })();
 
   /* ─── Tax & Charges ─── */
   const [otherCharges, setOtherCharges] = useState('');
@@ -576,6 +605,189 @@ export default function Billing({ tabId, isActive }) {
       return updated;
     }));
   }, [metalRate, makingRate]);
+
+  useEffect(() => {
+    if (!isEdit || !editBillId) return;
+    let isCancelled = false;
+
+    const fetchBill = async () => {
+      try {
+        setLoadingBill(true);
+        const endpoint = editType.toLowerCase() === 'estimate' ? `/billing/estimates/${editBillId}/` : `/billing/invoices/${editBillId}/`;
+        const res = await api.get(endpoint);
+        const b = res.data;
+        if (isCancelled || !b) return;
+
+        skipCreditResetRef.current = true;
+        const bType = b.invoice_no ? 'Invoice' : 'Estimate';
+        setBillType(bType);
+        setBillNumber(b.invoice_no || b.estimate_no || '');
+
+        const metal = b.metal_type ? b.metal_type.charAt(0).toUpperCase() + b.metal_type.slice(1).toLowerCase() : 'Gold';
+        setMetalType(metal);
+
+        let mRate = parseFloat(b.metal_rate || b.rate_10gm || 0);
+        if (mRate > 0) {
+          if (metal.toLowerCase() === 'silver') {
+            if (mRate > 300) mRate = mRate / 10;
+          } else {
+            if (mRate > 2000) mRate = mRate / 10;
+          }
+          setMetalRate(mRate);
+        }
+        setMakingRate(parseFloat(b.making_rate || 0));
+
+        if (b.customer) setCustomerId(b.customer);
+        if (b.customer_detail?.id) setCustomerId(b.customer_detail.id);
+        if (b.customer_detail?.name || b.customer_name) setCustName(b.customer_detail?.name || b.customer_name || '');
+        if (b.customer_detail?.phone || b.customer_mobile) setCustMobile(b.customer_detail?.phone || b.customer_mobile || '');
+        if (b.customer_detail?.address || b.customer_address) setCustAddress(b.customer_detail?.address || b.customer_address || '');
+
+        setBillDate(b.bill_date || (b.created_at ? b.created_at.split('T')[0] : new Date().toISOString().split('T')[0]));
+        setIsIgst(Boolean(parseFloat(b.igst || 0) > 0));
+
+        if (b.others && parseFloat(b.others) > 0) setOtherCharges(String(parseFloat(b.others)));
+        if (b.discount && parseFloat(b.discount) > 0) setDiscount(String(parseFloat(b.discount)));
+        if (b.hallmark && parseFloat(b.hallmark) > 0) {
+          const derivedCount = Math.round(parseFloat(b.hallmark) / (hallmarkValue || 53));
+          if (derivedCount > 0) setHallmarkCount(String(derivedCount));
+        }
+
+        if (b.cash_amount && parseFloat(b.cash_amount) > 0) setCashAmt(String(parseFloat(b.cash_amount)));
+        if (b.online_amount && parseFloat(b.online_amount) > 0) setOnlineAmt(String(parseFloat(b.online_amount)));
+
+        if (b.order) {
+          const ordId = typeof b.order === 'object' ? b.order.id : b.order;
+          setLinkedOrderId(ordId);
+          try {
+            const ordRes = await api.get(`/orders/${ordId}/`);
+            const ord = ordRes.data;
+            if (ord) {
+              setOrderNumber(ord.order_no || '');
+              setOrderDate(ord.created_at ? ord.created_at.split('T')[0] : '');
+              setLoadedOrderTotal(parseFloat(ord.grand_total || 0));
+              setOrderTimeAdvance(parseFloat(ord.advance || 0));
+              let receiptsList = ord.advance_payments || [];
+              setOrderAdvances(receiptsList.filter(p => p.status === 'active'));
+            }
+          } catch (ordErr) {
+            console.error(ordErr);
+          }
+        } else {
+          setLinkedOrderId(null);
+          setOrderNumber('');
+          setOrderDate('');
+          setOrderAdvances([]);
+          setOrderTimeAdvance(0);
+          if (b.advance && parseFloat(b.advance) > 0) {
+            setAdvance(String(parseFloat(b.advance)));
+          }
+        }
+
+        const smode = b.old_settlement_mode || 'none';
+        if (smode === 'voucher') {
+          setUseOldVoucher(true);
+          setUseOldDirect(false);
+          setUseOldWeight(false);
+        } else if (smode === 'weight') {
+          setUseOldWeight(true);
+          setUseOldDirect(false);
+          setUseOldVoucher(false);
+        } else if (smode === 'value') {
+          setUseOldDirect(true);
+          setUseOldWeight(false);
+          setUseOldVoucher(false);
+        } else if (smode === 'both') {
+          if (bType === 'Invoice') {
+            setUseOldVoucher(true);
+            setUseOldDirect(true);
+            setUseOldWeight(false);
+          } else {
+            setUseOldWeight(true);
+            setUseOldDirect(true);
+            setUseOldVoucher(false);
+          }
+        } else {
+          setUseOldWeight(false);
+          setUseOldDirect(false);
+          setUseOldVoucher(false);
+        }
+
+        if (b.old_weight && parseFloat(b.old_weight) > 0) setOldWeight(String(parseFloat(b.old_weight)));
+        if (b.old_value_direct && parseFloat(b.old_value_direct) > 0) setOldValueDirect(String(parseFloat(b.old_value_direct)));
+        if (b.old_deduct_percent && parseFloat(b.old_deduct_percent) > 0) setOldDeductPct(String(parseFloat(b.old_deduct_percent)));
+
+        if (b.old_purchase_voucher_no || b.old_purchase_voucher) {
+          const vNo = b.old_purchase_voucher_no || '';
+          setOldVoucherNo(vNo);
+          setOldVoucherRateMode(b.old_voucher_rate_used || 'saved');
+          if (vNo) {
+            api.get(`/old-purchases/vouchers/lookup/?no=${encodeURIComponent(vNo)}`)
+              .then(vRes => {
+                if (vRes.data?.voucher) setOldVoucherData(vRes.data.voucher);
+              })
+              .catch(() => {});
+          }
+        }
+
+        if (b.credit_note_usages && b.credit_note_usages.length > 0) {
+          setAppliedCreditNotes(b.credit_note_usages.map(u => ({
+            credit_note_id: u.credit_note_id,
+            credit_note_no: u.credit_note_no,
+            amount: parseFloat(u.amount_used || 0),
+            reason: u.reason || 'Applied to Bill',
+            from_order: false,
+          })));
+        }
+
+        if (b.items && b.items.length > 0) {
+          const mappedItems = b.items.map(it => {
+            const w = it.net_weight !== undefined ? it.net_weight : (it.weight !== undefined ? it.weight : '');
+            const mk = it.making_charge !== undefined ? it.making_charge : (it.making_charges !== undefined ? it.making_charges : (it.making !== undefined ? it.making : ''));
+            const isFromOrder = Boolean(b.order && (it.order_item || it.from_order));
+            const baseItem = {
+              id: it.id || Date.now() + Math.random(),
+              inventory_id: it.inventory || it.inventory_id || it.inventory_item || null,
+              name: it.product_name || '',
+              huid: it.huid || '',
+              weight: String(parseFloat(w) || ''),
+              makingCharges: String(parseFloat(mk) || ''),
+              metalValue: parseFloat(it.metal_value || 0),
+              total: parseFloat(it.total || it.subtotal || 0),
+              _fromOrder: isFromOrder,
+            };
+            return recalcItem(baseItem, mRate, parseFloat(b.making_rate || 0));
+          });
+          setItems(mappedItems);
+        } else {
+          setItems([createEmptyItem()]);
+        }
+      } catch (err) {
+        console.error(err);
+        toast.error('Failed to load bill details.');
+      } finally {
+        if (!isCancelled) setLoadingBill(false);
+      }
+    };
+
+    fetchBill();
+    return () => { isCancelled = true; };
+  }, [isEdit, editBillId, editType, hallmarkValue]);
+
+  const handleConfirmDetachOrder = () => {
+    setLinkedOrderId(null);
+    setOrderNumber('');
+    setOrderDate('');
+    setOrderAdvances([]);
+    setOrderTimeAdvance(0);
+    setItems(prev => {
+      const remaining = prev.filter(it => !it._fromOrder);
+      return remaining.length > 0 ? remaining : [createEmptyItem()];
+    });
+    setAppliedCreditNotes(prev => prev.filter(n => !n.from_order));
+    setShowDetachOrderModal(false);
+    toast.info('Linked order detached and imported order items removed.');
+  };
 
   const addItemFromSearch = useCallback((product) => {
     const newItem = recalcItem({
@@ -725,15 +937,17 @@ export default function Billing({ tabId, isActive }) {
       items,
       metalRate,
       oldSettlementMode,
-      oldWeight,
+      oldWeight: (useOldWeight || (useOldVoucher && oldVoucherRateMode === 'current')) ? oldWeight : 0,
       oldDeductPct,
-      oldValueDirect,
+      oldValueDirect: useOldDirect ? oldValueDirect : 0,
+      oldVoucherAmount: useOldVoucher ? (oldVoucherData?.amount || 0) : 0,
+      oldVoucherNo: useOldVoucher ? oldVoucherNo : '',
       oldVoucherRateMode,
       hallmarkCount,
       hallmarkValue,
       isInvoice: billType === 'Invoice',
       otherCharges,
-      advance: orderTimeAdvance + prevAdvanceTotal + (parseFloat(advance) || 0),
+      advance: orderTimeAdvance + prevAdvanceTotal + (billType === 'Invoice' ? 0 : (parseFloat(advance) || 0)),
       discount,
       creditApplied: creditAppliedAmount,
       cashAmt,
@@ -742,7 +956,7 @@ export default function Billing({ tabId, isActive }) {
       gstRate: parseFloat(shop?.default_gst_rate) || 3.0,
       igstRate: parseFloat(shop?.default_igst_rate) || 3.0,
     });
-  }, [items, metalRate, oldSettlementMode, oldWeight, oldDeductPct, oldValueDirect, oldVoucherRateMode, hallmarkCount, hallmarkValue, billType, otherCharges, advance, orderTimeAdvance, prevAdvanceTotal, discount, creditAppliedAmount, cashAmt, onlineAmt, isIgst, shop]);
+  }, [items, metalRate, oldSettlementMode, useOldWeight, useOldDirect, useOldVoucher, oldWeight, oldDeductPct, oldValueDirect, oldVoucherData, oldVoucherNo, oldVoucherRateMode, hallmarkCount, hallmarkValue, billType, otherCharges, advance, orderTimeAdvance, prevAdvanceTotal, discount, creditAppliedAmount, cashAmt, onlineAmt, isIgst, shop]);
 
   /* ─── Order Integration ─── */
   const [orderLoading, setOrderLoading] = useState(false);
@@ -824,7 +1038,29 @@ export default function Billing({ tabId, isActive }) {
     const ordOldDeductPct = parseFloat(ord.old_deduct_percent || 0);
 
     if (ordOldMode && ordOldMode !== 'none') {
-      setOldSettlementMode(ordOldMode);
+      if (ordOldMode === 'voucher') {
+        setUseOldVoucher(true);
+        setUseOldDirect(false);
+        setUseOldWeight(false);
+      } else if (ordOldMode === 'weight') {
+        setUseOldWeight(true);
+        setUseOldDirect(false);
+        setUseOldVoucher(false);
+      } else if (ordOldMode === 'value') {
+        setUseOldDirect(true);
+        setUseOldWeight(false);
+        setUseOldVoucher(false);
+      } else if (ordOldMode === 'both') {
+        if (orderBillType === 'Invoice') {
+          setUseOldVoucher(true);
+          setUseOldDirect(true);
+          setUseOldWeight(false);
+        } else {
+          setUseOldWeight(true);
+          setUseOldDirect(true);
+          setUseOldVoucher(false);
+        }
+      }
       if (ordOldWt > 0)      setOldWeight(String(ordOldWt));
       if (ordOldDirect > 0)  setOldValueDirect(String(ordOldDirect));
       if (ordOldDeductPct > 0) setOldDeductPct(String(ordOldDeductPct));
@@ -944,7 +1180,9 @@ export default function Billing({ tabId, isActive }) {
       const v = data.voucher;
       setOldVoucherData(v);
       setOldWeight(String(v.net_weight));
-      setOldValueDirect(String(v.amount));
+      if (!useOldDirect) {
+        setOldValueDirect('');
+      }
       setOldDeductPct('0');
       
       // Auto-populate customer details if empty or Walk-in
@@ -997,10 +1235,10 @@ export default function Billing({ tabId, isActive }) {
         metal_type: metalType,
         rate_10gm: (metalRate * 10) || 0,
         making_rate: makingRate || 0,
-        invoice_no: billType === 'Invoice' ? null : undefined, // Trigger auto-gen
-        old_purchase_voucher_id: oldVoucherData?.id || null,
-        old_purchase_voucher_no: oldVoucherNo || null,
-        old_voucher_rate_used: oldVoucherRateMode || 'saved',
+        invoice_no: billType === 'Invoice' ? null : undefined,
+        old_purchase_voucher_id: useOldVoucher ? (oldVoucherData?.id || null) : null,
+        old_purchase_voucher_no: useOldVoucher ? (oldVoucherNo || null) : null,
+        old_voucher_rate_used: useOldVoucher ? (oldVoucherRateMode || 'saved') : 'saved',
         items: items.map(it => ({
           inventory_id: it.inventory_id,
           weight: it.weight || 0,
@@ -1016,14 +1254,14 @@ export default function Billing({ tabId, isActive }) {
           subtotal: calc.subtotal,
           old_weight: calc.oldWt,
           old_amount: calc.effectiveOldValue || 0,
-          old_value_direct: calc.oldValueDirect || 0,
-          old_settlement_mode: calc.oldMode || 'none',
+          old_value_direct: useOldDirect ? (parseFloat(oldValueDirect) || 0) : 0,
+          old_settlement_mode: oldSettlementMode,
           old_metal_raw_value: calc.oldMV || 0,
           old_deduct_percent: calc.oldDeductPct || 0,
           old_deduct_amount: calc.oldDeductAmt || 0,
-          old_purchase_voucher_id: oldVoucherData?.id || null,
-          old_purchase_voucher_no: oldVoucherNo || null,
-          old_voucher_rate_used: oldVoucherRateMode || 'saved',
+          old_purchase_voucher_id: useOldVoucher ? (oldVoucherData?.id || null) : null,
+          old_purchase_voucher_no: useOldVoucher ? (oldVoucherNo || null) : null,
+          old_voucher_rate_used: useOldVoucher ? (oldVoucherRateMode || 'saved') : 'saved',
           advance: calc.advanceVal,
           discount: calc.discountVal,
           hallmark: calc.hallmarkAmt,
@@ -1044,17 +1282,28 @@ export default function Billing({ tabId, isActive }) {
       };
 
       let savedNo = '';
-      if (billType === 'Invoice') {
-        const res = await api.post('/billing/invoices/', payload);
-        savedNo = res.data?.invoice_no || res.data?.data?.invoice_no || '';
+      if (isEdit) {
+        const endpoint = billType === 'Invoice' ? `/billing/invoices/${editBillId}/` : `/billing/estimates/${editBillId}/`;
+        const res = await api.put(endpoint, payload);
+        savedNo = res.data?.invoice_no || res.data?.estimate_no || billNumber;
+        if (savedNo) setBillNumber(savedNo);
+        if (redirectList) {
+          toast.success(`${billType} updated successfully!`);
+          closeTabAndSwitch(tabId, '/billing/list', 'Bills List');
+        }
       } else {
-        const res = await api.post('/billing/estimates/', payload);
-        savedNo = res.data?.estimate_no || res.data?.data?.estimate_no || '';
-      }
-      if (savedNo) setBillNumber(savedNo);
-      if (redirectList) {
-        toast.success('Bill saved successfully!');
-        closeTabAndSwitch(tabId, '/billing/list', 'Bills List');
+        if (billType === 'Invoice') {
+          const res = await api.post('/billing/invoices/', payload);
+          savedNo = res.data?.invoice_no || res.data?.data?.invoice_no || '';
+        } else {
+          const res = await api.post('/billing/estimates/', payload);
+          savedNo = res.data?.estimate_no || res.data?.data?.estimate_no || '';
+        }
+        if (savedNo) setBillNumber(savedNo);
+        if (redirectList) {
+          toast.success('Bill saved successfully!');
+          closeTabAndSwitch(tabId, '/billing/list', 'Bills List');
+        }
       }
       return { success: true, billNo: savedNo };
     } catch (err) {
@@ -1117,14 +1366,19 @@ export default function Billing({ tabId, isActive }) {
           making: it.makingCharges || 0,
           total: it.total || 0
         })),
+        orderNumber: orderNumber || '',
+        orderDate: orderDate || '',
         oldMetal: calc.hasOld ? {
           weight: calc.oldWt,
           value: calc.effectiveOldValue,
-          mode: calc.oldMode,
+          mode: oldSettlementMode,
           rawValue: calc.oldMV,
           deductPct: calc.oldDeductPct,
           deductAmt: calc.oldDeductAmt,
-          voucherNo: oldVoucherNo || null,
+          voucherNo: useOldVoucher ? (oldVoucherNo || null) : null,
+          voucherDate: useOldVoucher ? (oldVoucherData?.date || null) : null,
+          voucherValue: useOldVoucher ? (calc.effectiveOldVoucherValue || parseFloat(oldVoucherData?.amount) || 0) : 0,
+          directValue: useOldDirect ? (parseFloat(oldValueDirect) || 0) : 0,
           rateUsed: oldVoucherRateMode
         } : null,
         returnBreakdown: calc.returnBreakdown || null,
@@ -1143,7 +1397,7 @@ export default function Billing({ tabId, isActive }) {
           advance: calc.advanceVal,
           orderAdvance: orderTimeAdvance,
           receiptAdvance: prevAdvanceTotal,
-          newAdvance: parseFloat(advance) || 0,
+          newAdvance: billType === 'Invoice' ? 0 : (parseFloat(advance) || 0),
           discount: calc.discountVal,
           roundOff: calc.roundOffVal,
           finalAmount: calc.finalAmt,
@@ -1158,20 +1412,31 @@ export default function Billing({ tabId, isActive }) {
             { mode: 'ONLINE', amount: parseFloat(onlineAmt) || 0 }
           ].filter(x => x.amount > 0)
         },
-        // Advance payment receipts from the linked order — for detailed breakdown in PDF
-        advanceHistory: orderAdvances && orderAdvances.length > 0
-          ? orderAdvances.map(adv => ({
-              receiptNo: adv.receipt_no || '',
-              amount: parseFloat(adv.amount) || 0,
-              paymentMode: adv.payment_mode || 'cash',
-              date: adv.payment_date
-                ? new Date(adv.payment_date).toLocaleDateString('en-IN')
-                : '',
-              notes: adv.notes || '',
-              status: adv.status || 'active',  // pass through for CANCELLED strikethrough
-              isRefund: adv.is_refund || false,
-            }))
-          : []
+        advanceHistory: (() => {
+          const list = (orderAdvances && orderAdvances.length > 0)
+            ? orderAdvances.map(adv => ({
+                receiptNo: adv.receipt_no || '',
+                amount: parseFloat(adv.amount) || 0,
+                paymentMode: adv.payment_mode || 'cash',
+                date: adv.payment_date || '',
+                notes: adv.notes || '',
+                status: adv.status || 'active',
+                isRefund: adv.is_refund || false,
+              }))
+            : [];
+          if (orderTimeAdvance > 0) {
+            list.unshift({
+              receiptNo: orderNumber ? `Order #${orderNumber} (Booking)` : 'Booking Advance',
+              amount: orderTimeAdvance,
+              paymentMode: 'cash',
+              date: orderDate || '',
+              notes: 'Advance at order booking',
+              status: 'active',
+              isRefund: false,
+            });
+          }
+          return list;
+        })()
 
       };
 
@@ -1211,18 +1476,31 @@ export default function Billing({ tabId, isActive }) {
     return <BillSetupModal onStart={handleStart} onClose={() => navigate('/dashboard')} />;
   }
 
+  if (loadingBill) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: 400, gap: 16 }}>
+        <i className="fa-solid fa-spinner fa-spin" style={{ fontSize: 32, color: 'var(--color-primary)' }}></i>
+        <span style={{ color: 'var(--text-secondary)' }}>Loading bill details…</span>
+      </div>
+    );
+  }
+
   return (
     <div className="animate-fade-in">
-      {/* ─── Page Header ─── */}
       <div className="page-header">
         <div className="page-header__top">
           <div className="flex items-center gap-3">
             <h1 className="page-header__title">
-              New {metalType} {billType}
+              {isEdit ? `Edit ${metalType} ${billType}` : `New ${metalType} ${billType}`}
             </h1>
             <span className={`badge ${billType === 'Invoice' ? 'badge--primary' : 'badge--info'}`} style={{ fontSize: 'var(--text-sm)', padding: '4px 12px' }}>
               {billNumber || (billType === 'Invoice' ? 'INV-2026-TBD' : 'EST-2026-TBD')}
             </span>
+            {isEdit && (
+              <span className="badge badge--warning" style={{ fontSize: 'var(--text-xs)', padding: '3px 8px' }}>
+                <i className="fa-solid fa-pen-to-square" style={{ marginRight: 4 }}></i>Edit Mode
+              </span>
+            )}
             <span className="badge badge--warning" style={{ fontSize: 'var(--text-sm)', padding: '4px 12px' }}>
               <i className="fa-solid fa-coins" style={{ marginRight: 4 }}></i>
               {metalType} @ {fmt(metalRate)}/g
@@ -1231,14 +1509,25 @@ export default function Billing({ tabId, isActive }) {
               <button
                 type="button"
                 className={`doc-type-toggle__btn doc-type-toggle__btn--invoice${billType === 'Invoice' ? ' doc-type-toggle__btn--active' : ''}`}
-                onClick={() => setBillType('Invoice')}
+                onClick={() => {
+                  setBillType('Invoice');
+                  setAdvance('');
+                  setUseOldWeight(false);
+                  setOldWeight('');
+                }}
               >
                 <i className="fa-solid fa-file-invoice"></i> Invoice
               </button>
               <button
                 type="button"
                 className={`doc-type-toggle__btn doc-type-toggle__btn--estimate${billType === 'Estimate' ? ' doc-type-toggle__btn--active' : ''}`}
-                onClick={() => setBillType('Estimate')}
+                onClick={() => {
+                  setBillType('Estimate');
+                  setUseOldVoucher(false);
+                  setOldVoucherNo('');
+                  setOldVoucherData(null);
+                  setOldVoucherError(null);
+                }}
               >
                 <i className="fa-solid fa-file-lines"></i> Estimate
               </button>
@@ -1257,7 +1546,8 @@ export default function Billing({ tabId, isActive }) {
               <i className="fa-solid fa-print"></i> Print Bill
             </button>
             <button className="btn btn--success" onClick={handleSave}>
-              <i className="fa-solid fa-check"></i> Save Bill
+              <i className={`fa-solid ${isEdit ? 'fa-floppy-disk' : 'fa-check'}`}></i>
+              {isEdit ? `Update ${billType}` : 'Save Bill'}
             </button>
           </div>
         </div>
@@ -1310,32 +1600,50 @@ export default function Billing({ tabId, isActive }) {
             </div>
             <div className="form-group" style={{ marginBottom: 0 }}>
               <label className="form-label">Order Number</label>
-              <div className="flex gap-2">
-                <input
-                  className="form-input"
-                  type="text"
-                  placeholder="Order #"
-                  value={orderNumber}
-                  onChange={e => setOrderNumber(e.target.value)}
-                  onKeyDown={e => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleLoadOrder();
-                    }
-                  }}
-                  id="bill-order-num"
-                />
-                <button
-                  type="button"
-                  className="btn btn--secondary btn--sm"
-                  style={{ padding: '0 10px' }}
-                  onClick={handleLoadOrder}
-                  disabled={orderLoading || !orderNumber.trim()}
-                  title="Fetch Order Details"
-                >
-                  {orderLoading ? <i className="fa-solid fa-spinner fa-spin"></i> : <i className="fa-solid fa-cloud-arrow-down"></i>}
-                </button>
-              </div>
+              {isEdit && linkedOrderId ? (
+                <div className="flex gap-2" style={{ alignItems: 'center' }}>
+                  <div className="form-input" style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 8, background: 'var(--bg-muted)', cursor: 'not-allowed', opacity: 0.85 }}>
+                    <i className="fa-solid fa-lock" style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}></i>
+                    <span style={{ fontWeight: 600, color: 'var(--text-secondary)', fontSize: 'var(--text-sm)' }}>{orderNumber}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn--danger btn--sm"
+                    style={{ padding: '0 10px', whiteSpace: 'nowrap' }}
+                    onClick={() => setShowDetachOrderModal(true)}
+                    title="Remove linked order (deletes imported order items)"
+                  >
+                    <i className="fa-solid fa-unlink"></i>
+                  </button>
+                </div>
+              ) : (
+                <div className="flex gap-2">
+                  <input
+                    className="form-input"
+                    type="text"
+                    placeholder="Order #"
+                    value={orderNumber}
+                    onChange={e => setOrderNumber(e.target.value)}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleLoadOrder();
+                      }
+                    }}
+                    id="bill-order-num"
+                  />
+                  <button
+                    type="button"
+                    className="btn btn--secondary btn--sm"
+                    style={{ padding: '0 10px' }}
+                    onClick={handleLoadOrder}
+                    disabled={orderLoading || !orderNumber.trim()}
+                    title="Fetch Order Details"
+                  >
+                    {orderLoading ? <i className="fa-solid fa-spinner fa-spin"></i> : <i className="fa-solid fa-cloud-arrow-down"></i>}
+                  </button>
+                </div>
+              )}
             </div>
             <div className="form-group" style={{ marginBottom: 0 }}>
               <label className="form-label">Order Date</label>
@@ -1500,33 +1808,91 @@ export default function Billing({ tabId, isActive }) {
               </span>
             </div>
             <div className="billing-form__body" style={{ padding: 'var(--space-3) var(--space-5) var(--space-4)' }}>
-              {/* Settlement Mode Toggle */}
               <div style={{ display: 'flex', gap: 'var(--space-2)', marginBottom: 'var(--space-3)' }}>
-                {[['none', 'No Old Metal', 'fa-xmark'], ['weight', 'By Weight', 'fa-weight-scale'], ['value', 'By Direct Value', 'fa-indian-rupee-sign'], ['voucher', 'By Purchase Voucher', 'fa-ticket']].map(([mode, label, icon]) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    className={`btn btn--sm ${oldSettlementMode === mode ? 'btn--primary' : 'btn--ghost'}`}
-                    onClick={() => {
-                      setOldSettlementMode(mode);
-                      if (mode === 'none') {
-                        setOldWeight('');
-                        setOldValueDirect('');
-                      }
-                      if (mode !== 'voucher') {
+                <button
+                  type="button"
+                  className={`btn btn--sm ${oldSettlementMode === 'none' ? 'btn--primary' : 'btn--ghost'}`}
+                  onClick={() => {
+                    setUseOldWeight(false);
+                    setUseOldDirect(false);
+                    setUseOldVoucher(false);
+                    setOldWeight('');
+                    setOldValueDirect('');
+                    setOldVoucherNo('');
+                    setOldVoucherData(null);
+                    setOldVoucherError(null);
+                  }}
+                  style={{ flex: 1, fontSize: 'var(--text-xs)', gap: 4 }}
+                >
+                  <i className="fa-solid fa-xmark"></i> No Old Metal
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn--sm ${useOldWeight ? 'btn--primary' : 'btn--ghost'}`}
+                  disabled={billType === 'Invoice'}
+                  title={billType === 'Invoice' ? 'By Weight is deactivated for Invoice' : ''}
+                  onClick={() => {
+                    if (billType === 'Invoice') return;
+                    setUseOldWeight(prev => {
+                      const next = !prev;
+                      if (!next) setOldWeight('');
+                      return next;
+                    });
+                  }}
+                  style={{
+                    flex: 1,
+                    fontSize: 'var(--text-xs)',
+                    gap: 4,
+                    opacity: billType === 'Invoice' ? 0.4 : 1,
+                    cursor: billType === 'Invoice' ? 'not-allowed' : 'pointer'
+                  }}
+                >
+                  <i className="fa-solid fa-weight-scale"></i> By Weight
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn--sm ${useOldDirect ? 'btn--primary' : 'btn--ghost'}`}
+                  onClick={() => {
+                    setUseOldDirect(prev => {
+                      const next = !prev;
+                      if (!next) setOldValueDirect('');
+                      return next;
+                    });
+                  }}
+                  style={{ flex: 1, fontSize: 'var(--text-xs)', gap: 4 }}
+                >
+                  <i className="fa-solid fa-indian-rupee-sign"></i> By Direct Value
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn--sm ${useOldVoucher ? 'btn--primary' : 'btn--ghost'}`}
+                  disabled={billType === 'Estimate'}
+                  title={billType === 'Estimate' ? 'Purchase Voucher is deactivated for Estimate' : ''}
+                  onClick={() => {
+                    if (billType === 'Estimate') return;
+                    setUseOldVoucher(prev => {
+                      const next = !prev;
+                      if (!next) {
                         setOldVoucherNo('');
                         setOldVoucherData(null);
                         setOldVoucherError(null);
                       }
-                    }}
-                    style={{ flex: 1, fontSize: 'var(--text-xs)', gap: 4 }}
-                  >
-                    <i className={`fa-solid ${icon}`}></i> {label}
-                  </button>
-                ))}
+                      return next;
+                    });
+                  }}
+                  style={{
+                    flex: 1,
+                    fontSize: 'var(--text-xs)',
+                    gap: 4,
+                    opacity: billType === 'Estimate' ? 0.4 : 1,
+                    cursor: billType === 'Estimate' ? 'not-allowed' : 'pointer'
+                  }}
+                >
+                  <i className="fa-solid fa-ticket"></i> By Purchase Voucher
+                </button>
               </div>
 
-              {oldSettlementMode === 'voucher' && (
+              {useOldVoucher && (
                 <>
                   <div className="flex gap-2 items-end" style={{ marginBottom: 'var(--space-3)' }}>
                     <div className="form-group" style={{ flex: 1, marginBottom: 0 }}>
@@ -1579,8 +1945,6 @@ export default function Billing({ tabId, isActive }) {
                           className={`btn btn--xs ${oldVoucherRateMode === 'saved' ? 'btn--primary' : 'btn--ghost'}`}
                           onClick={() => {
                             setOldVoucherRateMode('saved');
-                            setOldValueDirect(String(oldVoucherData.amount));
-                            setOldWeight('0');
                           }}
                           style={{ flex: 1 }}
                         >
@@ -1591,8 +1955,6 @@ export default function Billing({ tabId, isActive }) {
                           className={`btn btn--xs ${oldVoucherRateMode === 'current' ? 'btn--primary' : 'btn--ghost'}`}
                           onClick={() => {
                             setOldVoucherRateMode('current');
-                            setOldWeight(String(oldVoucherData.net_weight));
-                            setOldValueDirect('0');
                           }}
                           style={{ flex: 1 }}
                         >
@@ -1604,71 +1966,74 @@ export default function Billing({ tabId, isActive }) {
                 </>
               )}
 
-              {(oldSettlementMode === 'weight' || oldSettlementMode === 'value') && (
+              {(useOldWeight || useOldDirect) && (
                 <>
-                  <div className="form-row" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
-                    <div className="form-group" style={{ marginBottom: 'var(--space-2)' }}>
-                      <label className="form-label" style={{ opacity: oldSettlementMode === 'value' ? 0.4 : 1 }}>Old Metal Weight (g)</label>
-                      <input
-                        className="form-input" type="number" step="0.001" placeholder="0.000"
-                        value={oldWeight}
-                        onChange={e => setOldWeight(e.target.value)}
-                        disabled={oldSettlementMode === 'value'}
-                        style={{ opacity: oldSettlementMode === 'value' ? 0.4 : 1 }}
-                        id="bill-old-wt"
-                      />
-                    </div>
-                    <div className="form-group" style={{ marginBottom: 'var(--space-2)' }}>
-                      <label className="form-label" style={{ opacity: oldSettlementMode === 'value' ? 0.4 : 1 }}>Deduction %</label>
-                      <div className="flex gap-2">
-                        <select
-                          className="form-input form-select" value={oldDeductPct}
-                          onChange={e => setOldDeductPct(e.target.value)}
-                          disabled={oldSettlementMode === 'value'}
-                          style={{ width: '50%', opacity: oldSettlementMode === 'value' ? 0.4 : 1 }}
-                          id="bill-old-deduct"
-                        >
-                          <option value="8">8%</option>
-                          <option value="10">10%</option>
-                          <option value="12">12%</option>
-                        </select>
+                  <div className="form-row" style={{ gridTemplateColumns: useOldWeight && useOldDirect ? '1fr 1fr 1fr' : useOldWeight ? '1fr 1fr' : '1fr' }}>
+                    {useOldWeight && (
+                      <>
+                        <div className="form-group" style={{ marginBottom: 'var(--space-2)' }}>
+                          <label className="form-label">Old Metal Weight (g)</label>
+                          <input
+                            className="form-input" type="number" step="0.001" placeholder="0.000"
+                            value={oldWeight}
+                            onChange={e => setOldWeight(e.target.value)}
+                            id="bill-old-wt"
+                          />
+                        </div>
+                        <div className="form-group" style={{ marginBottom: 'var(--space-2)' }}>
+                          <label className="form-label">Deduction %</label>
+                          <div className="flex gap-2">
+                            <select
+                              className="form-input form-select" value={oldDeductPct}
+                              onChange={e => setOldDeductPct(e.target.value)}
+                              style={{ width: '50%' }}
+                              id="bill-old-deduct"
+                            >
+                              <option value="8">8%</option>
+                              <option value="10">10%</option>
+                              <option value="12">12%</option>
+                            </select>
+                            <input
+                              className="form-input" type="number" step="0.1" placeholder="Custom %"
+                              value={oldDeductPct}
+                              onChange={e => setOldDeductPct(e.target.value)}
+                              style={{ width: '50%' }}
+                            />
+                          </div>
+                        </div>
+                      </>
+                    )}
+                    {useOldDirect && (
+                      <div className="form-group" style={{ marginBottom: 'var(--space-2)' }}>
+                        <label className="form-label">Old Value (₹)</label>
                         <input
-                          className="form-input" type="number" step="0.1" placeholder="Custom %"
-                          value={oldDeductPct}
-                          onChange={e => setOldDeductPct(e.target.value)}
-                          disabled={oldSettlementMode === 'value'}
-                          style={{ width: '50%', opacity: oldSettlementMode === 'value' ? 0.4 : 1 }}
+                          className="form-input" type="number" step="1" placeholder="Enter amount"
+                          value={oldValueDirect}
+                          onChange={e => setOldValueDirect(e.target.value)}
+                          style={{ fontWeight: 600, color: 'var(--color-accent)' }}
+                          id="bill-old-value-direct"
                         />
                       </div>
-                    </div>
-                    <div className="form-group" style={{ marginBottom: 'var(--space-2)' }}>
-                      <label className="form-label" style={{ opacity: oldSettlementMode === 'weight' ? 0.4 : 1 }}>Old Value (₹)</label>
-                      <input
-                        className="form-input" type="number" step="1" placeholder="Enter amount"
-                        value={oldValueDirect}
-                        onChange={e => setOldValueDirect(e.target.value)}
-                        disabled={oldSettlementMode === 'weight'}
-                        style={{ opacity: oldSettlementMode === 'weight' ? 0.4 : 1, fontWeight: 600, color: 'var(--color-accent)' }}
-                        id="bill-old-value-direct"
-                      />
-                    </div>
+                    )}
                   </div>
 
-                  {/* Old Metal Summary */}
                   {calc.hasOld && (
                     <div className="bill-old-summary animate-fade-in">
-                      {oldSettlementMode === 'weight' && (
+                      {useOldWeight && (
                         <>
                           <div className="flex justify-between"><span>Old metal Rate</span><span style={{ fontWeight: 600 }}>{fmt(Math.abs((metalRate * (calc.returnBreakdown?.deductionPct ?? calc.oldDeductPct ?? 0) / 100) - metalRate))}</span></div>
-                          <div className="flex justify-between"><span>Old Metal Value</span><span style={{ fontWeight: 600 }}>{fmt(calc.oldMV)}</span></div>
+                          <div className="flex justify-between"><span>Old Metal Value (Weight)</span><span style={{ fontWeight: 600 }}>{fmt(calc.oldMV)}</span></div>
                           {calc.oldDeductAmt > 0 && (
                             <div className="flex justify-between"><span>Deduction ({oldDeductPct}%)</span><span style={{ color: 'var(--color-danger)' }}>−{fmt(calc.oldDeductAmt)}</span></div>
                           )}
                         </>
                       )}
-                      <div className="flex justify-between" style={{ fontWeight: 700, color: 'var(--color-accent)', borderTop: oldSettlementMode === 'weight' ? '1px solid var(--border-primary)' : 'none', paddingTop: oldSettlementMode === 'weight' ? 6 : 0, marginTop: oldSettlementMode === 'weight' ? 6 : 0 }}>
-                        <span>{oldSettlementMode === 'value' ? 'Old Value (Direct Entry)' : 'Old Value (Credit)'}</span>
-                        <span>{fmt(calc.oldMV - calc.oldDeductAmt)}</span>
+                      {useOldDirect && (parseFloat(oldValueDirect) || 0) > 0 && (
+                        <div className="flex justify-between"><span>Old Value (Direct Entry)</span><span style={{ fontWeight: 600 }}>{fmt(parseFloat(oldValueDirect) || 0)}</span></div>
+                      )}
+                      <div className="flex justify-between" style={{ fontWeight: 700, color: 'var(--color-accent)', borderTop: (useOldWeight || useOldVoucher) ? '1px solid var(--border-primary)' : 'none', paddingTop: 6, marginTop: 6 }}>
+                        <span>Total Old Metal Credit</span>
+                        <span>{fmt(calc.effectiveOldValue)}</span>
                       </div>
                     </div>
                   )}
@@ -1759,9 +2124,21 @@ export default function Billing({ tabId, isActive }) {
                     </div>
                   )}
                   <label className="form-label">Additional Payment Today (₹)</label>
-                  <input className="form-input" type="number" step="1" placeholder="0" value={advance} onChange={e => setAdvance(e.target.value)} id="bill-advance" />
+                  <input
+                    className="form-input"
+                    type="number"
+                    step="1"
+                    placeholder="0"
+                    value={billType === 'Invoice' ? '' : advance}
+                    onChange={e => setAdvance(e.target.value)}
+                    id="bill-advance"
+                    disabled={billType === 'Invoice'}
+                    title={billType === 'Invoice' ? 'Manual advance input is disabled for Invoices' : ''}
+                  />
                   <div style={{ fontSize: '0.65rem', color: 'var(--text-muted)', marginTop: 3 }}>
-                    Any extra amount paid by customer on bill day (added to advance deduction)
+                    {billType === 'Invoice'
+                      ? 'Manual advance input is disabled for Invoices'
+                      : 'Any extra amount paid by customer on bill day (added to advance deduction)'}
                   </div>
                 </div>
                 <div className="form-group" style={{ marginBottom: 'var(--space-3)' }}>
@@ -1889,29 +2266,6 @@ export default function Billing({ tabId, isActive }) {
               ) : (
                 <>
                   <div className="bill-sline"><span>New Product Value <span style={{ color: 'var(--text-muted)', fontSize: '0.7rem' }}>({calc.totalWeight.toFixed(3)}g × ₹{metalRate.toLocaleString('en-IN')} + Making)</span></span><span>{fmt(calc.newProductValue)}</span></div>
-                  {calc.hasOld && (
-                    oldSettlementMode === 'voucher' && oldVoucherData ? (
-                      <div style={{ padding: '8px 10px', background: 'var(--bg-surface)', border: '1px solid var(--border-primary)', borderRadius: 'var(--radius-md)', margin: '6px 0', fontSize: 'var(--text-xs)' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, color: 'var(--color-primary)', marginBottom: 3 }}>
-                          <span><i className="fa-solid fa-ticket" style={{ marginRight: 5 }} />Voucher #{oldVoucherData.voucher_no}</span>
-                          <span style={{ color: 'var(--color-danger)' }}>−{fmt(calc.effectiveOldValue)}</span>
-                        </div>
-                        <div style={{ color: 'var(--text-secondary)', display: 'flex', justifyContent: 'space-between' }}>
-                          <span>{oldVoucherData.metal_type?.toUpperCase()} {oldVoucherData.purity} • {Number(oldVoucherData.net_weight || 0).toFixed(3)}g</span>
-                          <span>{oldVoucherRateMode === 'saved' ? `Saved: ₹${Number(oldVoucherData.rate_per_10gm || 0).toLocaleString('en-IN')}/10g` : `Current: ₹${(metalRate * 10).toLocaleString('en-IN')}/10g`}</span>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="bill-sline" style={{ color: 'var(--color-danger)' }}>
-                        <span>(−) Old {metalType} {calc.oldMode === 'value' ? '(Direct)' : `(${calc.oldWt.toFixed(3)}g)`}</span>
-                        <span>{fmt(calc.effectiveOldValue)}</span>
-                      </div>
-                    )
-                  )}
-                  <div className="bill-sline" style={{ borderTop: '1px solid var(--border-primary)', paddingTop: '4px' }}>
-                    <span style={{ fontWeight: 600 }}>Subtotal</span>
-                    <span style={{ fontWeight: 600 }}>{fmt(calc.subtotal)}</span>
-                  </div>
                   {calc.hallmarkAmt > 0 && (
                     <div className="bill-sline">
                       <span>(+) Hallmark <span style={{ color: 'var(--text-muted)' }}>({hallmarkCount} × ₹{hallmarkValue})</span></span>
@@ -1934,7 +2288,38 @@ export default function Billing({ tabId, isActive }) {
                     </>
                   )}
                   {calc.otherChargesVal > 0 && <div className="bill-sline"><span>(+) Other Charges</span><span>{fmt(calc.otherChargesVal)}</span></div>}
-                  
+                  <div className="bill-sline" style={{ borderTop: '1px solid var(--border-primary)', paddingTop: '4px' }}>
+                    <span style={{ fontWeight: 600 }}>Subtotal</span>
+                    <span style={{ fontWeight: 600 }}>{fmt(calc.subtotal)}</span>
+                  </div>
+                  {calc.hasOld && (
+                    <>
+                      {useOldVoucher && oldVoucherData && (
+                        <div style={{ padding: '8px 10px', background: 'var(--bg-surface)', border: '1px solid var(--border-primary)', borderRadius: 'var(--radius-md)', margin: '6px 0', fontSize: 'var(--text-xs)' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, color: 'var(--color-primary)', marginBottom: 3 }}>
+                            <span><i className="fa-solid fa-ticket" style={{ marginRight: 5 }} />Voucher #{oldVoucherData.voucher_no}</span>
+                            <span style={{ color: 'var(--color-danger)' }}>−{fmt(calc.effectiveOldVoucherValue || calc.oldVoucherAmount || 0)}</span>
+                          </div>
+                          <div style={{ color: 'var(--text-secondary)', display: 'flex', justifyContent: 'space-between' }}>
+                            <span>{oldVoucherData.metal_type?.toUpperCase()} {oldVoucherData.purity} • {Number(oldVoucherData.net_weight || 0).toFixed(3)}g</span>
+                            <span>{oldVoucherRateMode === 'saved' ? `Saved: ₹${Number(oldVoucherData.rate_per_10gm || 0).toLocaleString('en-IN')}/10g` : `Current: ₹${(metalRate * 10).toLocaleString('en-IN')}/10g`}</span>
+                          </div>
+                        </div>
+                      )}
+                      {useOldWeight && (
+                        <div className="bill-sline" style={{ color: 'var(--color-danger)' }}>
+                          <span>(−) Old {metalType} ({calc.oldWt.toFixed(3)}g)</span>
+                          <span>{fmt(calc.oldMV - calc.oldDeductAmt)}</span>
+                        </div>
+                      )}
+                      {useOldDirect && (parseFloat(oldValueDirect) || 0) > 0 && (
+                        <div className="bill-sline" style={{ color: 'var(--color-danger)' }}>
+                          <span>(−) Old {metalType} (Direct Value)</span>
+                          <span>{fmt(parseFloat(oldValueDirect) || 0)}</span>
+                        </div>
+                      )}
+                    </>
+                  )}
                   {orderTimeAdvance > 0 && (
                     <div className="bill-sline bill-sline--deduct" style={{ color: '#059669' }}>
                       <span>(−) Order Advance (booking)</span>
@@ -2054,12 +2439,22 @@ export default function Billing({ tabId, isActive }) {
               <i className="fa-solid fa-print"></i> Print
             </button>
             <button className="btn btn--success" onClick={handleSave} style={{ flex: 1.5 }}>
-              <i className="fa-solid fa-check"></i> Save Bill
+              <i className={`fa-solid ${isEdit ? 'fa-floppy-disk' : 'fa-check'}`}></i>
+              {isEdit ? `Update ${billType}` : 'Save Bill'}
             </button>
           </div>
         </div>
       </div>
-      <PrintPreviewModal isOpen={!!printData} data={printData} onClose={() => setPrintData(null)} onConfirmPrint={handleConfirmPrint} />
+      <PrintPreviewModal
+        isOpen={!!printData}
+        data={printData}
+        onClose={() => setPrintData(null)}
+        onConfirmPrint={handleConfirmPrint}
+        onAfterPrint={() => {
+          setPrintData(null);
+          closeTabAndSwitch(tabId, '/billing/list', 'Bills List');
+        }}
+      />
       {showCustWarning && (
         <>
           <div className="overlay" style={{ zIndex: 11000 }} onClick={handleCancelWarning} />
@@ -2070,7 +2465,7 @@ export default function Billing({ tabId, isActive }) {
             </div>
             <div className="modal__body" style={{ padding: 'var(--space-4) 0 var(--space-5)' }}>
               <p style={{ margin: 0, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-                Customer Name is blank. Would you like to proceed by adding a <strong>"Walk-in"</strong> customer, or go back to enter customer details?
+                Customer Name is blank. Would you like to proceed by adding a <strong>&quot;Walk-in&quot;</strong> customer, or go back to enter customer details?
               </p>
             </div>
             <div className="modal__footer" style={{ display: 'flex', gap: 'var(--space-3)', justifyContent: 'flex-end', borderTop: 'none', paddingTop: 0 }}>
@@ -2079,6 +2474,30 @@ export default function Billing({ tabId, isActive }) {
               </button>
               <button className="btn btn--warning" onClick={handleProceedWalkin}>
                 Proceed as Walk-in
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+      {showDetachOrderModal && (
+        <>
+          <div className="overlay" style={{ zIndex: 11000 }} onClick={() => setShowDetachOrderModal(false)} />
+          <div className="modal" style={{ maxWidth: 460, zIndex: 11001, padding: 'var(--space-5)' }}>
+            <div className="modal__header" style={{ display: 'flex', alignItems: 'center', gap: 12, borderBottom: '1px solid var(--border-primary)', paddingBottom: 'var(--space-3)' }}>
+              <i className="fa-solid fa-triangle-exclamation" style={{ color: 'var(--color-danger)', fontSize: 24 }}></i>
+              <h3 className="modal__title" style={{ margin: 0 }}>Remove Linked Order?</h3>
+            </div>
+            <div className="modal__body" style={{ padding: 'var(--space-4) 0 var(--space-5)' }}>
+              <p style={{ margin: 0, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+                This will detach <strong>Order #{orderNumber}</strong> from the bill and remove all imported order items and order advances. The linked order will be unlinked in the system. This action cannot be undone without re-saving.
+              </p>
+            </div>
+            <div className="modal__footer" style={{ display: 'flex', gap: 'var(--space-3)', justifyContent: 'flex-end', borderTop: 'none', paddingTop: 0 }}>
+              <button className="btn btn--ghost" onClick={() => setShowDetachOrderModal(false)}>
+                Keep Order
+              </button>
+              <button className="btn btn--danger" onClick={handleConfirmDetachOrder}>
+                <i className="fa-solid fa-unlink"></i> Remove Order
               </button>
             </div>
           </div>
@@ -2094,3 +2513,4 @@ export default function Billing({ tabId, isActive }) {
     </div>
   );
 }
+

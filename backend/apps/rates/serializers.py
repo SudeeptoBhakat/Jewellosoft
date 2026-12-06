@@ -44,9 +44,5 @@ class RateHistorySerializer(serializers.ModelSerializer):
             if request and hasattr(request, 'shop') and request.shop:
                 validated_data['shop'] = request.shop
             else:
-                from apps.accounts.models import Shop
-                try:
-                    validated_data['shop'] = Shop.objects.first()
-                except Shop.DoesNotExist:
-                    raise serializers.ValidationError({"shop": "No shop exists. Create a shop first."})
+                raise serializers.ValidationError({"shop": "No shop configured for the current session."})
         return super().create(validated_data)

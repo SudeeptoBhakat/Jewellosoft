@@ -1,11 +1,14 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api, { extractList } from '../../lib/axios';
 import PrintPreviewModal from '../pdfs/PrintPreviewModal';
 import ExportButton from '../../components/elements/ExportButton';
 import { useAuth } from '../../contexts/AuthContext';
+import { useTabs } from '../../contexts/TabContext';
+import { verifyAdminPassword } from '../../services/authService';
 import { toast } from '../../utils/toast';
 import { shortNo } from '../../utils/formatters';
+import '../auth/auth.css';
 
 /* ─── Item Status Pipeline ─── */
 const ITEM_STATUSES = [
@@ -52,6 +55,8 @@ function deriveOrderStatus(items, originalStatus) {
 
 function AdvanceHoverCell({ order }) {
   const [open, setOpen] = useState(false);
+  const [placement, setPlacement] = useState('bottom');
+  const cellRef = useRef(null);
   const bookingAdv = parseFloat(order.advance || 0);
   const receipts = order.advance_payments || [];
   const activeReceipts = receipts.filter(r => r.status === 'active' && !r.is_refund);
@@ -66,10 +71,24 @@ function AdvanceHoverCell({ order }) {
     return <span style={{ color: 'var(--text-muted)' }}>—</span>;
   }
 
+  const handleMouseEnter = () => {
+    if (cellRef.current) {
+      const rect = cellRef.current.getBoundingClientRect();
+      const spaceBelow = window.innerHeight - rect.bottom;
+      if (spaceBelow < 280) {
+        setPlacement('top');
+      } else {
+        setPlacement('bottom');
+      }
+    }
+    setOpen(true);
+  };
+
   return (
     <div
+      ref={cellRef}
       className="advance-hover-cell"
-      onMouseEnter={() => setOpen(true)}
+      onMouseEnter={handleMouseEnter}
       onMouseLeave={() => setOpen(false)}
       style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', gap: 5 }}
     >
@@ -85,7 +104,7 @@ function AdvanceHoverCell({ order }) {
         <i className="fa-solid fa-circle-info" style={{ fontSize: '0.7rem', color: 'var(--text-muted)', opacity: 0.7 }} />
       )}
       {open && (
-        <div className="advance-popover" onClick={e => e.stopPropagation()}>
+        <div className={`advance-popover advance-popover--${placement}`} onClick={e => e.stopPropagation()}>
           <div className="advance-popover__header">
             <div className="advance-popover__title">
               <i className="fa-solid fa-receipt" style={{ color: 'var(--color-primary)' }} />
@@ -172,7 +191,7 @@ function AdvanceHoverCell({ order }) {
   );
 }
 
-function OrderDetailModal({ order, onClose, onPrint, onUpdateItemStatus, onAddToInventory }) {
+function OrderDetailModal({ order, onClose, onPrint, onPrintKarigarNote, onUpdateItemStatus, onAddToInventory, onEdit }) {
   if (!order) return null;
   const totalWeight = order.items?.reduce((s, i) => s + parseFloat(i.expected_weight || 0), 0) || 0;
   const allComplete = order.items?.every(i => i.status === 'complete');
@@ -189,7 +208,7 @@ function OrderDetailModal({ order, onClose, onPrint, onUpdateItemStatus, onAddTo
   const balanceDue = Math.max(0, grandTotal - totalAdv);
 
   const hasAdvances = totalAdv > 0 || receipts.length > 0;
-  const hasVoucher = order.old_settlement_mode === 'voucher' && order.old_purchase_voucher_no;
+  const hasVoucher = (order.old_settlement_mode === 'voucher' || order.old_settlement_mode === 'both') && order.old_purchase_voucher_no;
   const hasOldMetal = order.old_settlement_mode && order.old_settlement_mode !== 'none' && (parseFloat(order.old_amount || 0) > 0 || parseFloat(order.old_weight || 0) > 0 || parseFloat(order.old_value_direct || 0) > 0);
   const hasCreditNotes = (order.credit_note_usages && order.credit_note_usages.length > 0) || parseFloat(order.credit_applied || 0) > 0;
 
@@ -209,7 +228,10 @@ function OrderDetailModal({ order, onClose, onPrint, onUpdateItemStatus, onAddTo
           </div>
           <div className="flex gap-2">
             <span className={`badge badge--${orderStatusMap[orderSt] || 'info'}`} style={{ textTransform: 'capitalize' }}>{orderSt.replace('_', ' ')}</span>
-            <button className="btn btn--ghost btn--sm" onClick={onPrint}><i className="fa-solid fa-print"></i></button>
+            <button className="btn btn--outline btn--sm" onClick={onPrintKarigarNote} title="Print Karigar Work Note" style={{ gap: 6 }}>
+              <i className="fa-solid fa-user-gear"></i> Karigar Note
+            </button>
+            <button className="btn btn--ghost btn--sm" onClick={onPrint} title="Print Order Invoice"><i className="fa-solid fa-print"></i></button>
             <button className="btn btn--ghost btn--sm btn--icon" onClick={onClose}><i className="fa-solid fa-xmark"></i></button>
           </div>
         </div>
@@ -287,6 +309,40 @@ function OrderDetailModal({ order, onClose, onPrint, onUpdateItemStatus, onAddTo
                         <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginTop: 2 }}>
                           {item.expected_weight}g • {fmt(item.total)} • {item.size && `Size: ${item.size}`} {item.design_remarks && `• ${item.design_remarks}`}
                         </div>
+                        {(item.karigar_name || item.estimate_date || item.urgency_note) && (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', marginTop: 6, flexWrap: 'wrap', fontSize: 'var(--text-xs)' }}>
+                            {item.karigar_name && (
+                              <span style={{ color: 'var(--text-secondary)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                <i className="fa-solid fa-user-gear" style={{ opacity: 0.6, fontSize: '0.7rem' }}></i>
+                                Karigar: <strong>{item.karigar_name}</strong>
+                              </span>
+                            )}
+                            {item.estimate_date && (
+                              <span style={{ color: 'var(--text-secondary)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                <i className="fa-solid fa-calendar-day" style={{ opacity: 0.6, fontSize: '0.7rem' }}></i>
+                                Est: <strong>{new Date(item.estimate_date).toLocaleDateString('en-IN')}</strong>
+                              </span>
+                            )}
+                            {item.urgency_note && (
+                              <span style={{ color: '#b45309', backgroundColor: '#fef3c7', padding: '1px 6px', borderRadius: 2, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                <i className="fa-solid fa-triangle-exclamation" style={{ fontSize: '0.65rem' }}></i>
+                                {item.urgency_note}
+                              </span>
+                            )}
+                            <span style={{
+                              color: (item.status === 'complete' || item.karigar_note_status === 'completed') ? 'var(--color-success)' : 'var(--text-muted)',
+                              fontWeight: 600,
+                              fontSize: '0.68rem',
+                              marginLeft: 'auto',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 3
+                            }}>
+                              <i className={`fa-solid ${(item.status === 'complete' || item.karigar_note_status === 'completed') ? 'fa-circle-check' : 'fa-clock'}`}></i>
+                              Karigar Note: {(item.status === 'complete' || item.karigar_note_status === 'completed') ? 'Completed' : 'Active'}
+                            </span>
+                          </div>
+                        )}
                       </div>
                       <div style={{ textAlign: 'right', flexShrink: 0 }}>
                         <span className={`badge badge--${si.color}`}>
@@ -495,13 +551,107 @@ function OrderDetailModal({ order, onClose, onPrint, onUpdateItemStatus, onAddTo
         </div>
 
         <div style={{ padding: 'var(--space-4) var(--space-5)', borderTop: '1px solid var(--border-primary)', display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-3)', position: 'sticky', bottom: 0, background: 'var(--bg-card)' }}>
+          {order.final_invoice_no ? (
+            <span className="badge badge--danger" style={{ alignSelf: 'center', padding: '6px 14px', fontSize: 'var(--text-sm)' }}>
+              <i className="fa-solid fa-lock" style={{ marginRight: 6 }}></i>Billed: {order.final_invoice_no}
+            </span>
+          ) : (
+            <button className="btn btn--outline" onClick={() => { onClose(); onEdit(order); }}><i className="fa-solid fa-pen-to-square"></i> Edit Order</button>
+          )}
           <button className="btn btn--ghost" onClick={onClose}>Close</button>
+          <button className="btn btn--outline" onClick={onPrintKarigarNote}><i className="fa-solid fa-user-gear"></i> Print Karigar Note</button>
           <button className="btn btn--primary" onClick={onPrint}><i className="fa-solid fa-print"></i> Print Order</button>
         </div>
       </div>
     </>
   );
 }
+
+function EditOrderModal({ order, onClose, onConfirm }) {
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const handleVerify = async () => {
+    if (!password) {
+      setError('Please enter your admin password.');
+      return;
+    }
+
+    try {
+      setLoading(true);
+      setError('');
+      const auth = await verifyAdminPassword(password);
+      if (!auth.success) {
+        setError(auth.error || 'Incorrect admin password.');
+        return;
+      }
+      onConfirm(order);
+      onClose();
+    } catch (err) {
+      setError('Verification failed. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <>
+      <div className="overlay" onClick={onClose} />
+      <div className="modal" style={{ maxWidth: 420 }}>
+        <div className="modal__header">
+          <h2 className="modal__title" style={{ color: 'var(--color-primary)' }}>
+            <i className="fa-solid fa-lock" style={{ marginRight: 8 }}></i>
+            Edit Order Authorization
+          </h2>
+          <button className="btn btn--ghost btn--sm btn--icon" onClick={onClose}><i className="fa-solid fa-xmark"></i></button>
+        </div>
+        <div className="modal__body">
+          <p style={{ fontSize: 'var(--text-base)', color: 'var(--text-secondary)', marginBottom: 'var(--space-2)' }}>
+            Editing order <strong style={{ color: 'var(--text-primary)' }}>{order?.order_no}</strong> for <strong style={{ color: 'var(--text-primary)' }}>{order?.customer_detail?.name || order?.customer_name || 'Customer'}</strong> is password protected.
+          </p>
+          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', marginBottom: 'var(--space-4)' }}>
+            Enter your admin password to open this order for modification.
+          </p>
+          <div className="form-group" style={{ marginBottom: 'var(--space-2)' }}>
+            <label className="form-label">Admin Password *</label>
+            <div className="auth-input-wrap">
+              <input
+                className={`form-input${error ? ' form-input--error' : ''}`}
+                type={showPassword ? 'text' : 'password'}
+                placeholder="Enter admin password"
+                value={password}
+                onChange={e => { setPassword(e.target.value); setError(''); }}
+                onKeyDown={e => e.key === 'Enter' && handleVerify()}
+                autoFocus
+                id="edit-order-password"
+              />
+              <button
+                type="button"
+                className="auth-reveal"
+                onClick={() => setShowPassword(prev => !prev)}
+                tabIndex="-1"
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+              >
+                <i className={`fa-solid ${showPassword ? 'fa-eye-slash' : 'fa-eye'}`}></i>
+              </button>
+            </div>
+            {error && <div className="form-error">{error}</div>}
+          </div>
+        </div>
+        <div className="modal__footer">
+          <button className="btn btn--ghost" onClick={onClose}>Cancel</button>
+          <button className="btn btn--primary" onClick={handleVerify} disabled={loading || !password}>
+            <i className={`fa-solid ${loading ? 'fa-spinner fa-spin' : 'fa-pen-to-square'}`}></i> Verify & Edit
+          </button>
+        </div>
+      </div>
+    </>
+  );
+}
+
+
 
 
 /* ═══════════════════════════════════════════
@@ -693,10 +843,16 @@ export default function OrdersList({ isActive = true }) {
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
 
+  const { openTab } = useTabs();
   const [viewOrder, setViewOrder] = useState(null);
+  const [editOrder, setEditOrder] = useState(null);
   const [inventoryItem, setInventoryItem] = useState(null);
   const [printData, setPrintData] = useState(null);
   const navigate = useNavigate(); 
+
+  const handleEditConfirm = (ord) => {
+    openTab(`/orders?id=edit-order-${ord.id}&order_id=${ord.id}&edit=true`, `Edit Order ${ord.order_no}`);
+  };
 
   useEffect(() => {
     fetchOrders();
@@ -745,12 +901,29 @@ export default function OrdersList({ isActive = true }) {
     } else if (oldMode === 'voucher') {
       oldMetal = {
         weight: oldWt,
-        value: order.old_voucher_rate_used === 'current' ? oldAmt : oldValueDirect || oldAmt,
+        value: oldAmt,
         mode: 'voucher',
-        rawValue: parseFloat(order.old_metal_raw_value || 0) || (order.old_voucher_rate_used === 'current' ? oldAmt : oldValueDirect || oldAmt),
+        rawValue: parseFloat(order.old_metal_raw_value || 0) || oldAmt,
         deductPct: parseFloat(order.old_deduct_percent || 0),
         deductAmt: parseFloat(order.old_deduct_amount || 0),
         voucherNo: order.old_purchase_voucher_no,
+        voucherDate: order.old_purchase_voucher_detail?.date || null,
+        voucherValue: oldAmt,
+        directValue: 0,
+        rateUsed: order.old_voucher_rate_used,
+      };
+    } else if (oldMode === 'both') {
+      oldMetal = {
+        weight: oldWt,
+        value: oldAmt,
+        mode: 'both',
+        rawValue: parseFloat(order.old_metal_raw_value || 0) || oldAmt,
+        deductPct: parseFloat(order.old_deduct_percent || 0),
+        deductAmt: parseFloat(order.old_deduct_amount || 0),
+        voucherNo: order.old_purchase_voucher_no,
+        voucherDate: order.old_purchase_voucher_detail?.date || null,
+        voucherValue: Math.max(0, oldAmt - oldValueDirect),
+        directValue: oldValueDirect,
         rateUsed: order.old_voucher_rate_used,
       };
     } else if (oldAmt > 0) {
@@ -809,7 +982,7 @@ export default function OrdersList({ isActive = true }) {
             receiptNo: adv.receipt_no || '',
             amount: parseFloat(adv.amount) || 0,
             paymentMode: adv.payment_mode || 'cash',
-            date: adv.payment_date ? new Date(adv.payment_date).toLocaleDateString('en-IN') : '',
+            date: adv.payment_date || '',
             notes: adv.notes || '',
             status: adv.status || 'active',
             isRefund: adv.is_refund || false,
@@ -820,21 +993,81 @@ export default function OrdersList({ isActive = true }) {
     setPrintData(docData);
   };
 
-  /* ─── Advance item status ─── */
+  const handlePrintKarigarNote = (order) => {
+    const isCompleted = order.order_status === 'completed' || (order.items?.length > 0 && order.items.every(i => i.status === 'complete' || i.karigar_note_status === 'completed'));
+    const designImages = (order.images || []).map(img => img.image);
+
+    let activeShop = shop;
+    if (!activeShop?.name) {
+      try {
+        const cached = localStorage.getItem('jewellosoft_shop_info');
+        if (cached) activeShop = JSON.parse(cached);
+      } catch {}
+    }
+
+    const docData = {
+      template: 'karigar_note',
+      isKarigarNote: true,
+      shop: {
+        name: activeShop?.name || 'My Jewellery Shop',
+        address: activeShop?.address || '',
+        phone: activeShop?.phone || '',
+        email: activeShop?.email || '',
+        gst_number: activeShop?.gst_number || '',
+        pan_number: activeShop?.pan_number || '',
+      },
+      meta: {
+        orderNo: order.order_no,
+        orderDate: new Date(order.created_at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' }),
+        deliveryDate: order.delivery_date ? new Date(order.delivery_date).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' }) : '—',
+        priority: order.priority || 'Normal',
+        orderStatus: order.order_status,
+      },
+      customer: {
+        name: order.customer_detail?.name || 'Walk-in',
+        phone: order.customer_detail?.phone || '',
+      },
+      worker: order.worker || '—',
+      items: (order.items || []).map(i => ({
+        id: i.id,
+        name: i.product_name,
+        size: i.size,
+        metalType: i.metal_type || order.metal_type,
+        weight: i.expected_weight,
+        designRemarks: i.design_remarks,
+        status: i.status,
+        karigar: i.karigar_name || (order.worker?.split('—')[0]?.trim()) || 'Unassigned',
+        estimateDate: i.estimate_date || '',
+        urgencyNote: i.urgency_note || '',
+        karigarNoteStatus: i.karigar_note_status || (i.status === 'complete' ? 'completed' : 'active'),
+      })),
+      designNotes: order.design_notes || '',
+      designImages: designImages,
+      isCompleted: isCompleted,
+    };
+    setPrintData(docData);
+  };
+
   const handleUpdateItemStatus = async (orderId, itemId, newStatus) => {
     try {
       await api.patch(`/orders/${orderId}/update-item-status/`, { item_id: itemId, status: newStatus });
       setOrders(prev => prev.map(o => {
         if (o.id !== orderId) return o;
-        const mappedItems = o.items.map(i => i.id === itemId ? { ...i, status: newStatus } : i);
-        // compute new order status if needed locally
+        const mappedItems = o.items.map(i => i.id === itemId ? {
+          ...i,
+          status: newStatus,
+          karigar_note_status: newStatus === 'complete' ? 'completed' : i.karigar_note_status,
+        } : i);
         const newOrderStatus = deriveOrderStatus(mappedItems, o.order_status);
         return { ...o, items: mappedItems, order_status: newOrderStatus };
       }));
-      // Live update view modal
       setViewOrder(prev => {
         if (!prev || prev.id !== orderId) return prev;
-        const mappedItems = prev.items.map(i => i.id === itemId ? { ...i, status: newStatus } : i);
+        const mappedItems = prev.items.map(i => i.id === itemId ? {
+          ...i,
+          status: newStatus,
+          karigar_note_status: newStatus === 'complete' ? 'completed' : i.karigar_note_status,
+        } : i);
         const newOrderStatus = deriveOrderStatus(mappedItems, prev.order_status);
         return { ...prev, items: mappedItems, order_status: newOrderStatus };
       });
@@ -979,13 +1212,13 @@ export default function OrdersList({ isActive = true }) {
             <tr>
               <th>Order #</th>
               <th>Customer</th>
-              <th>Metal</th>
-              <th>Items</th>
+              <th className="col-hide-md">Metal</th>
+              <th className="col-hide-sm">Items</th>
               <th>Total</th>
-              <th>Advance</th>
-              <th>Priority</th>
+              <th className="col-hide-md">Advance</th>
+              <th className="col-hide-lg">Priority</th>
               <th>Status</th>
-              <th>Added On</th>
+              <th className="col-hide-md">Added On</th>
               <th style={{ textAlign: 'center' }}>Actions</th>
             </tr>
           </thead>
@@ -1002,19 +1235,29 @@ export default function OrdersList({ isActive = true }) {
                   <td>
                     <div style={{ fontWeight: 500 }}>{order.customer_detail?.name || 'Walk-in'}</div>
                   </td>
-                  <td style={{ fontSize: 'var(--text-sm)' }}><span style={{ textTransform: 'capitalize' }}>{order.metal_type}</span></td>
-                  <td style={{ fontWeight: 500 }}>{order.items?.length || 0}</td>
+                  <td className="col-hide-md" style={{ fontSize: 'var(--text-sm)' }}><span style={{ textTransform: 'capitalize' }}>{order.metal_type}</span></td>
+                  <td className="col-hide-sm" style={{ fontWeight: 500 }}>{order.items?.length || 0}</td>
                   <td style={{ fontWeight: 700 }}>{fmtInt(order.grand_total)}</td>
-                  <td onClick={e => e.stopPropagation()}>
+                  <td className="col-hide-md" onClick={e => e.stopPropagation()}>
                     <AdvanceHoverCell order={order} />
                   </td>
-                  <td><span className={`badge badge--${order.priority === 'urgent' ? 'danger' : order.priority === 'high' ? 'warning' : 'primary'}`} style={{ fontSize: '0.6rem', textTransform: 'capitalize' }}>{order.priority}</span></td>
+                  <td className="col-hide-lg"><span className={`badge badge--${order.priority === 'urgent' ? 'danger' : order.priority === 'high' ? 'warning' : 'primary'}`} style={{ fontSize: '0.6rem', textTransform: 'capitalize' }}>{order.priority}</span></td>
                   <td><span className={`badge badge--${orderStatusMap[orderSt] || 'info'}`} style={{ textTransform: 'capitalize' }}>{orderSt.replace('_', ' ')}</span></td>
-                  <td style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>{new Date(order.created_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true })}</td>
+                  <td className="col-hide-md" style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>{new Date(order.created_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true })}</td>
                   <td onClick={e => e.stopPropagation()} style={{ textAlign: 'center' }}>
                     <div className="flex gap-2" style={{ justifyContent: 'center' }}>
                       <button className="btn btn--ghost btn--sm btn--icon" title="View" onClick={() => setViewOrder(order)}><i className="fa-solid fa-eye"></i></button>
+                      <button
+                        className="btn btn--ghost btn--sm btn--icon"
+                        title={order.final_invoice_no ? `Billed as ${order.final_invoice_no} — cannot edit` : 'Edit Order'}
+                        onClick={() => !order.final_invoice_no && setEditOrder(order)}
+                        disabled={Boolean(order.final_invoice_no)}
+                        style={order.final_invoice_no ? { opacity: 0.35, cursor: 'not-allowed' } : {}}
+                      >
+                        <i className="fa-solid fa-pen-to-square"></i>
+                      </button>
                       <button className="btn btn--ghost btn--sm btn--icon" title="Print" onClick={() => handlePrint(order)}><i className="fa-solid fa-print"></i></button>
+                      <button className="btn btn--ghost btn--sm btn--icon" title="Print Karigar Note" onClick={() => handlePrintKarigarNote(order)}><i className="fa-solid fa-user-gear"></i></button>
                     </div>
                   </td>
                 </tr>
@@ -1024,7 +1267,18 @@ export default function OrdersList({ isActive = true }) {
         </table>
       </div>
 
-      {viewOrder && <OrderDetailModal order={viewOrder} onClose={() => setViewOrder(null)} onPrint={() => { setViewOrder(null); handlePrint(viewOrder); }} onUpdateItemStatus={handleUpdateItemStatus} onAddToInventory={(item) => setInventoryItem({ item, orderId: viewOrder.id })} />}
+      {viewOrder && (
+        <OrderDetailModal
+          order={viewOrder}
+          onClose={() => setViewOrder(null)}
+          onPrint={() => { setViewOrder(null); handlePrint(viewOrder); }}
+          onPrintKarigarNote={() => { setViewOrder(null); handlePrintKarigarNote(viewOrder); }}
+          onUpdateItemStatus={handleUpdateItemStatus}
+          onAddToInventory={(item) => setInventoryItem({ item, orderId: viewOrder.id })}
+          onEdit={(ord) => setEditOrder(ord)}
+        />
+      )}
+      {editOrder && <EditOrderModal order={editOrder} onClose={() => setEditOrder(null)} onConfirm={handleEditConfirm} />}
       {inventoryItem && <InventoryModal item={inventoryItem.item} orderId={inventoryItem.orderId} onClose={() => setInventoryItem(null)} onSuccess={handleInventorySuccess} />}
       <PrintPreviewModal isOpen={!!printData} data={printData} onClose={() => setPrintData(null)} />
     </div>

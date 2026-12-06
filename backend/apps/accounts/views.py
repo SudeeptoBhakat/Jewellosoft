@@ -1,18 +1,28 @@
+from django.db import transaction
 import requests
 import logging
 import json
 from django.conf import settings
 from rest_framework.views import APIView
 from rest_framework.response import Response
-from rest_framework import status
+from rest_framework import status, viewsets
 from django.shortcuts import get_object_or_404
-from .models import Shop, SyncQueue
-from .serializers import ShopSerializer
+from .models import Shop, SyncQueue, Karigar
+from .serializers import ShopSerializer, KarigarSerializer
+from .validators import (
+    validate_mobile_number,
+    validate_owner_name,
+    validate_registration_email,
+    validate_shop_name,
+)
 from .crypto import LicenseManager
 from datetime import timedelta
 from django.contrib.auth import authenticate
 from django.contrib.auth.models import User as DjangoUser
 from supabase import create_client
+from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.views import TokenRefreshView
+
 
 
 logger = logging.getLogger('jewellosoft')
@@ -27,18 +37,36 @@ class ShopCurrentView(APIView):
     PATCH: Update Settings/Business info and add to SyncQueue for backup.
     """
     def get(self, request):
-        shop = request.shop
+        user = getattr(request, 'user', None)
+        if not user or not user.is_authenticated:
+            return Response({"detail": "Authentication credentials were not provided."}, status=status.HTTP_401_UNAUTHORIZED)
+
+        shop = getattr(request, 'shop', None)
         if not shop:
-            return Response({"detail": "Shop not configured."}, status=status.HTTP_404_NOT_FOUND)
-        serializer = ShopSerializer(shop)
+            shop = (Shop.objects.filter(user=user).first()
+                    or Shop.objects.filter(email__iexact=user.email).first()
+                    or Shop.objects.filter(supabase_email__iexact=user.email).first())
+
+        if not shop:
+            return Response({"detail": "Shop not configured for this user account."}, status=status.HTTP_404_NOT_FOUND)
+        serializer = ShopSerializer(shop, context={'request': request})
         return Response(serializer.data)
 
     def patch(self, request):
-        shop = request.shop
+        user = getattr(request, 'user', None)
+        if not user or not user.is_authenticated:
+            return Response({"detail": "Authentication credentials were not provided."}, status=status.HTTP_401_UNAUTHORIZED)
+
+        shop = getattr(request, 'shop', None)
         if not shop:
-            return Response({"detail": "Shop not configured."}, status=status.HTTP_404_NOT_FOUND)
+            shop = (Shop.objects.filter(user=user).first()
+                    or Shop.objects.filter(email__iexact=user.email).first()
+                    or Shop.objects.filter(supabase_email__iexact=user.email).first())
+
+        if not shop:
+            return Response({"detail": "Shop not configured for this user account."}, status=status.HTTP_404_NOT_FOUND)
             
-        serializer = ShopSerializer(shop, data=request.data, partial=True)
+        serializer = ShopSerializer(shop, data=request.data, partial=True, context={'request': request})
         if serializer.is_valid():
             serializer.save()
             
@@ -57,22 +85,34 @@ class ShopCurrentView(APIView):
 
 class AuthMeView(APIView):
     """
-    Returns the currently active identity (local offline check).
+    Returns the currently active identity for the authenticated user.
     """
-    authentication_classes = []
-    permission_classes = []
     def get(self, request):
-        email = None
-        if request.supabase_user:
-            email = request.supabase_user.get("email")
-        if not email:
-            shop = request.shop
-            email = shop.supabase_email if shop else None
+        user = getattr(request, 'user', None)
+        if not user or not user.is_authenticated:
+            return Response({"detail": "Authentication credentials were not provided or have expired."},
+                            status=status.HTTP_401_UNAUTHORIZED)
+
+        shop = getattr(request, 'shop', None)
+        if not shop:
+            shop = (Shop.objects.filter(user=user).first()
+                    or Shop.objects.filter(email__iexact=user.email).first()
+                    or Shop.objects.filter(supabase_email__iexact=user.email).first())
+            if shop and shop.user != user:
+                shop.user = user
+                shop.save(update_fields=['user'])
+
         user_data = {
-            "email": email,
-            "is_offline": True if not request.supabase_user else False
+            "id": user.id,
+            "local_id": user.id,
+            "email": user.email or user.username,
+            "username": user.username,
+            "is_offline": True,
         }
-        return Response({"user": user_data})
+        return Response({
+            "user": user_data,
+            "shop": ShopSerializer(shop, context={'request': self.request}).data if shop else None,
+        })
 
 
 class LicenseStatusView(APIView):
@@ -242,7 +282,7 @@ class LicenseActivateView(APIView):
             return Response({
                 "status": "activated",
                 "user": {"id": user_id, "email": email},
-                "shop": ShopSerializer(shop).data,
+                "shop": ShopSerializer(shop, context={'request': request}).data,
             })
 
         except Exception as e:
@@ -269,34 +309,35 @@ class OfflineLoginView(APIView):
     _OFFLINE_ALLOWED_STATUSES = {'active', 'grace_period'}
 
     def post(self, request):
-        email    = request.data.get('email')
-        password = request.data.get('password')
+        email = (request.data.get('email') or '').strip().lower()
+        password = request.data.get('password', '')
 
         if not email or not password:
             return Response({"detail": "Email and password are required."}, status=400)
 
-        from django.contrib.auth import authenticate
-        user = authenticate(username=email, password=password)
+        user = (DjangoUser.objects.filter(username__iexact=email).first()
+                or DjangoUser.objects.filter(email__iexact=email).first())
 
-        if not user:
-            return Response({"detail": "Invalid local credentials."}, status=401)
+        if not user or not user.check_password(password):
+            return Response({"detail": "Invalid credentials."}, status=401)
 
-        shop = Shop.objects.filter(supabase_email=email).first()
+        shop = (Shop.objects.filter(user=user).first()
+                or Shop.objects.filter(email__iexact=email).first()
+                or Shop.objects.filter(supabase_email__iexact=email).first())
         if not shop:
-            return Response(
-                {"detail": "No local shop found for this user. Please connect to the internet and log in once to set up offline access."},
-                status=404
+            shop = Shop.objects.create(
+                user=user,
+                name=f"{user.username}'s Shop" if user.username else "My Jewellery Shop",
+                email=user.email or email,
+                supabase_email=user.email or email,
             )
+        elif shop.user != user:
+            shop.user = user
+            shop.save(update_fields=['user'])
 
         # ── License gate ─────────────────────────────────────────────
         l_info = LicenseManager.validate_license()
         l_status = l_info.get('status', 'missing')
-
-        if l_status == 'missing':
-            return Response(
-                {"detail": "No local license found. Please connect to the internet and log in to activate your license."},
-                status=403
-            )
 
         if l_status == 'force_sync_required':
             return Response(
@@ -307,24 +348,23 @@ class OfflineLoginView(APIView):
                 status=403
             )
 
-        if l_status not in self._OFFLINE_ALLOWED_STATUSES:
-            return Response(
-                {
-                    "detail": f"Device license verification failed ({l_status}). Please connect to the internet to renew your license.",
-                    "license_status": l_status,
-                },
-                status=403
-            )
+        refresh = RefreshToken.for_user(user)
+        refresh['email'] = user.email or email
+        refresh['shop_id'] = shop.id
 
         response_data = {
             "status": "offline_logged_in",
-            "access_token": "offline-session-token",
+            "access_token": str(refresh.access_token),
+            "refresh_token": str(refresh),
             "user": {
-                "email":      email,
+                "id":         user.id,
+                "local_id":   user.id,
+                "email":      user.email or email,
+                "username":   user.username,
                 "is_offline": True,
-                "id":         shop.supabase_user_id,
             },
-            "shop": ShopSerializer(shop).data,
+            "shop": ShopSerializer(shop, context={'request': request}).data,
+            "is_offline": True,
         }
 
         return Response(response_data)
@@ -382,7 +422,7 @@ class WatermarkUploadView(APIView):
         shop.save()
 
         logger.info(f"[Watermark] Uploaded new watermark: {shop.watermark_logo.name}")
-        return Response(ShopSerializer(shop).data)
+        return Response(ShopSerializer(shop, context={'request': request}).data)
 
     def delete(self, request):
         shop = request.shop
@@ -652,6 +692,7 @@ class NumberingSettingsView(APIView):
         })
 
 
+
 class LoginView(APIView):
     authentication_classes = []
     permission_classes = []
@@ -661,162 +702,276 @@ class LoginView(APIView):
         password = request.data.get('password', '')
 
         if not email or not password:
-            return Response(
-                {"detail": "Email and password are required."},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+            return Response({"detail": "Email and password are required."},
+                            status=status.HTTP_400_BAD_REQUEST)
 
+        user = self._find_local_user(email, password)
+        if user:
+            shop = self._get_shop(user, email)
+            if shop and not shop.supabase_user_id:
+                try:
+                    cloud = self._supabase_login(email, password)
+                    if cloud.get('ok'):
+                        c_data = cloud['data']
+                        c_user = c_data.get('user') or {}
+                        c_uid = c_user.get('id')
+                        if c_uid:
+                            shop.supabase_user_id = c_uid
+                            shop.save(update_fields=['supabase_user_id'])
+                            self._ensure_supabase_profile(
+                                c_uid,
+                                c_data.get('access_token'),
+                                email,
+                                shop,
+                                c_user.get('user_metadata') or {},
+                            )
+                except Exception as sync_err:
+                    logger.debug(f"[LoginView] Background profile backfill notice: {sync_err}")
+            self._touch_license()
+            return self._success(user, shop, email, source="local")
 
-        online_login_attempted = False
-        online_error_detail = None
+        cloud = self._supabase_login(email, password)
 
-        if supabase_url and service_key:
+        if cloud['ok']:
             try:
-                auth_url = f"{supabase_url}/auth/v1/token?grant_type=password"
-                headers = {
-                    "apikey": service_key,
-                    "Content-Type": "application/json"
-                }
-                res = requests.post(auth_url, json={"email": email, "password": password}, headers=headers, timeout=8)
-                online_login_attempted = True
+                user, shop = self._sync_local_from_supabase(email, password, cloud['data'])
+            except Exception as e:
+                logger.error(f"[LoginView] Local sync after Supabase login failed: {e}")
+                return Response({"detail": "Login succeeded but local setup failed. Please try again."},
+                                status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            c_user = cloud['data'].get('user') or {}
+            if c_user.get('id'):
+                self._ensure_supabase_profile(
+                    c_user['id'],
+                    cloud['data'].get('access_token'),
+                    email,
+                    shop,
+                    c_user.get('user_metadata') or {},
+                )
+            self._touch_license()
+            return self._success(user, shop, email, source="supabase")
 
-                if res.status_code == 200:
-                    data = res.json()
-                    user_data = data.get('user', {}) or {}
-                    user_id = user_data.get('id')
-                    access_token = data.get('access_token')
-                    refresh_token = data.get('refresh_token')
-                    meta = user_data.get('user_metadata', {}) or {}
+        if cloud.get('rejected'):
+            return Response({"detail": cloud['message']}, status=cloud['status'])
 
-                    # Sync to local
-                    user_obj, _ = DjangoUser.objects.update_or_create(
-                        username=email,
-                        defaults={'email': email}
-                    )
-                    user_obj.set_password(password)
-                    user_obj.save()
+        return Response({"detail": "Invalid credentials or please connect to the internet."},
+                        status=status.HTTP_401_UNAUTHORIZED)
 
-                    # sync or Create Shop
-                    shop = None
-                    if user_id:
-                        shop = Shop.objects.filter(supabase_user_id=user_id).first()
-                    if not shop:
-                        shop = Shop.objects.filter(supabase_email=email).first()
+    def _find_local_user(self, email, password):
+        user = (DjangoUser.objects.filter(username__iexact=email).first()
+                or DjangoUser.objects.filter(email__iexact=email).first())
+        if user and user.is_active and user.check_password(password):
+            return user
+        return None
 
-                    shop_name_val = meta.get('shop_name') or meta.get('shopName') or "My Jewellery Shop"
-                    owner_name_val = meta.get('owner_name') or meta.get('ownerName') or ""
-                    phone_val = meta.get('mobile_number') or meta.get('mobileNumber') or meta.get('phone') or ""
-
-                    if shop:
-                        if user_id:
-                            shop.supabase_user_id = user_id
-                        shop.supabase_email = email
-                        if user_obj and shop.user != user_obj:
-                            shop.user = user_obj
-                        if not shop.name and shop_name_val:
-                            shop.name = shop_name_val
-                        if not shop.owner_name and owner_name_val:
-                            shop.owner_name = owner_name_val
-                        if not shop.phone and phone_val:
-                            shop.phone = phone_val
-                        shop.save()
-                    else:
-                        shop = Shop.objects.create(
-                            user=user_obj,
-                            supabase_user_id=user_id,
-                            supabase_email=email,
-                            name=shop_name_val,
-                            owner_name=owner_name_val,
-                            phone=phone_val
-                        )
-
-                    # Store/Update local license
-                    try:
-                        LicenseManager.store_license('offline-active-license')
-                        LicenseManager.update_last_verified()
-                    except Exception as e:
-                        logger.warning(f"[LoginView] License store notice: {e}")
-
-                    return Response({
-                        "status": "logged_in",
-                        "access_token": access_token,
-                        "refresh_token": refresh_token,
-                        "user": {
-                            "id": user_id,
-                            "email": email,
-                            "is_offline": False
-                        },
-                        "shop": ShopSerializer(shop).data if shop else None,
-                        "is_offline": False
-                    })
-
-                elif res.status_code in (400, 401, 422, 429):
-                    body = {}
-                    try:
-                        body = res.json()
-                    except:
-                        pass
-                    msg = body.get('error_description') or body.get('msg') or body.get('message') or body.get('detail')
-                    if not msg and res.status_code in (400, 401):
-                        msg = "Invalid email or password."
-                    online_error_detail = (res.status_code, msg)
-            except Exception as net_err:
-                logger.warning(f"[LoginView] Supabase online login failed or network error: {net_err}")
-                online_login_attempted = False
-
-        if online_error_detail:
-            status_code, msg = online_error_detail
-            return Response({"detail": msg}, status=status_code)
-
-
-        # offline checks
-        user = authenticate(username=email, password=password)
-        if not user:
-            user_obj = DjangoUser.objects.filter(username__iexact=email).first() or DjangoUser.objects.filter(email__iexact=email).first()
-            if user_obj and user_obj.check_password(password):
-                user = user_obj
-
-        if not user:
-            return Response(
-                {"detail": "Invalid credentials or Please connect to Internet"},
-                status=status.HTTP_401_UNAUTHORIZED
+    def _get_shop(self, user, email):
+        shop = (Shop.objects.filter(user=user).first()
+                or Shop.objects.filter(email__iexact=email).first()
+                or Shop.objects.filter(supabase_email__iexact=email).first()
+                or Shop.objects.filter(supabase_email__iexact=user.username).first())
+        if not shop:
+            shop = Shop.objects.create(
+                user=user,
+                name=f"{user.username}'s Shop" if user.username else "My Jewellery Shop",
+                email=user.email or email,
+                supabase_email=user.email or email,
+                owner_name=user.get_full_name() or user.username,
             )
+        elif shop.user != user:
+            shop.user = user
+            shop.save(update_fields=['user'])
+        return shop
 
-        shop = Shop.objects.filter(supabase_email=email).first()
-        if not shop and user:
-            shop = getattr(user, 'shop', None) or Shop.objects.first()
+    def _touch_license(self):
+        try:
+            LicenseManager.store_license('offline-active-license')
+            LicenseManager.update_last_verified()
+        except Exception as e:
+            logger.warning(f"[LoginView] License notice: {e}")
 
-        l_info = LicenseManager.validate_license()
-        l_status = l_info.get('status', 'missing')
+    def _success(self, user, shop, email, source):
+        refresh = RefreshToken.for_user(user)
+        refresh['email'] = user.email or email
+        if shop:
+            refresh['shop_id'] = shop.id
 
-        if l_status not in {'active', 'grace_period'}:
-            if l_status == 'force_sync_required':
-                return Response(
-                    {"detail": "You have not connected to the internet for over 7 days. Please connect to the internet to sign in."},
-                    status=status.HTTP_403_FORBIDDEN
-                )
-            elif l_status == 'missing':
-                return Response(
-                    {"detail": "No local license found. Please connect to the internet and log in to activate offline access."},
-                    status=status.HTTP_403_FORBIDDEN
-                )
-            else:
-                return Response(
-                    {"detail": f"License verification failed ({l_status}). Please connect to the internet to renew."},
-                    status=status.HTTP_403_FORBIDDEN
-                )
-
+        is_offline = source == "local"
         return Response({
-            "status": "offline_logged_in",
-            "access_token": "offline-session-token",
+            "status": "logged_in",
+            "source": source,
+            "access_token": str(refresh.access_token),
+            "refresh_token": str(refresh),
             "user": {
-                "id": shop.supabase_user_id if shop else None,
-                "email": email,
-                "is_offline": True
+                "id": user.id,
+                "local_id": user.id,
+                "email": user.email or email,
+                "username": user.username,
+                "is_offline": is_offline,
             },
-            "shop": ShopSerializer(shop).data if shop else None,
-            "is_offline": True
+            "shop": ShopSerializer(shop, context={'request': self.request}).data if shop else None,
+            "is_offline": is_offline,
         })
+
+    def _supabase_login(self, email, password):
+        key = anon_key or service_key
+        if not supabase_url or not key:
+            return {'ok': False}
+        try:
+            res = requests.post(
+                f"{supabase_url}/auth/v1/token?grant_type=password",
+                json={"email": email, "password": password},
+                headers={"apikey": key, "Content-Type": "application/json"},
+                timeout=8,
+            )
+        except Exception as e:
+            logger.warning(f"[LoginView] Supabase unreachable: {e}")
+            return {'ok': False}
+
+        if res.status_code == 200:
+            return {'ok': True, 'data': res.json()}
+
+        if res.status_code in (400, 401, 422, 429):
+            try:
+                body = res.json()
+            except Exception:
+                body = {}
+            msg = (body.get('error_description') or body.get('msg')
+                   or body.get('message') or body.get('detail'))
+            if not msg and res.status_code in (400, 401):
+                msg = "Invalid email or password."
+            return {'ok': False, 'rejected': True, 'status': res.status_code,
+                    'message': msg or "Login failed."}
+
+        logger.warning(f"[LoginView] Supabase returned {res.status_code}: {res.text[:300]}")
+        return {'ok': False}
+
+    def _sync_local_from_supabase(self, email, password, data):
+        user_data = data.get('user') or {}
+        user_id = user_data.get('id')
+        meta = user_data.get('user_metadata') or {}
+
+        shop_name = meta.get('shop_name') or meta.get('shopName') or "My Jewellery Shop"
+        owner_name = meta.get('owner_name') or meta.get('ownerName') or ""
+        phone = meta.get('mobile_number') or meta.get('mobileNumber') or meta.get('phone') or ""
+
+        with transaction.atomic():
+            user, _ = DjangoUser.objects.update_or_create(username=email, defaults={'email': email})
+            user.set_password(password)
+            user.save()
+
+            shop = None
+            if user_id:
+                shop = Shop.objects.filter(supabase_user_id=user_id).first()
+            if not shop:
+                shop = Shop.objects.filter(supabase_email=email).first()
+
+            if shop:
+                if user_id:
+                    shop.supabase_user_id = user_id
+                shop.supabase_email = email
+                shop.email = shop.email or email
+                shop.user = user
+                shop.name = shop.name or shop_name
+                shop.owner_name = shop.owner_name or owner_name
+                shop.phone = shop.phone or phone
+                shop.save()
+            else:
+                shop = Shop.objects.create(
+                    user=user, supabase_user_id=user_id, supabase_email=email,
+                    email=email, name=shop_name, owner_name=owner_name, phone=phone,
+                )
+        return user, shop
+
+    def _ensure_supabase_profile(self, user_id, access_token, email, shop, meta=None):
+        """
+        Best-effort backfill of public.profiles in Supabase when any field
+        (shop_name, owner_name, mobile_number, plan, is_active, expires_at) is NULL/empty.
+        """
+        bearer_token = service_key or access_token
+        if not supabase_url or not bearer_token or not user_id:
+            return
+
+        meta = meta or {}
+        headers = {
+            'Authorization': f'Bearer {bearer_token}',
+            'apikey': service_key or anon_key,
+            'Content-Type': 'application/json',
+        }
+        url = f"{supabase_url}/rest/v1/profiles"
+
+        try:
+            res = requests.get(f"{url}?id=eq.{user_id}&select=*", headers=headers, timeout=5)
+            existing = res.json()[0] if res.status_code == 200 and res.json() else None
+        except Exception as e:
+            logger.debug(f"[LoginView] Profile fetch notice: {e}")
+            return
+
+        now = datetime.now(timezone.utc)
+        shop_name_val = (
+            (shop.name if shop and shop.name else '')
+            or meta.get('shop_name') or meta.get('shopName')
+            or 'My Jewellery Shop'
+        )
+        owner_name_val = (
+            (shop.owner_name if shop and shop.owner_name else '')
+            or meta.get('owner_name') or meta.get('ownerName')
+            or ''
+        )
+        mobile_val = (
+            (shop.phone if shop and shop.phone else '')
+            or meta.get('mobile_number') or meta.get('mobileNumber') or meta.get('phone')
+            or ''
+        )
+
+        if existing is None:
+            payload = {
+                'id': user_id,
+                'email': email,
+                'shop_name': shop_name_val,
+                'owner_name': owner_name_val,
+                'mobile_number': mobile_val,
+                'plan': 'free',
+                'is_active': True,
+                'expires_at': (now + timedelta(days=30)).isoformat(),
+                'updated_at': now.isoformat(),
+            }
+            try:
+                requests.post(
+                    url,
+                    json=payload,
+                    headers={**headers, 'Prefer': 'resolution=merge-duplicates'},
+                    timeout=5,
+                )
+            except Exception as e:
+                logger.debug(f"[LoginView] Profile insert notice: {e}")
+            return
+
+        patch_data = {}
+        if not existing.get('email') and email:
+            patch_data['email'] = email
+        if not existing.get('shop_name'):
+            patch_data['shop_name'] = shop_name_val
+        if existing.get('owner_name') in (None, '') and owner_name_val:
+            patch_data['owner_name'] = owner_name_val
+        elif existing.get('owner_name') is None:
+            patch_data['owner_name'] = ''
+        if existing.get('mobile_number') in (None, '') and mobile_val:
+            patch_data['mobile_number'] = mobile_val
+        elif existing.get('mobile_number') is None:
+            patch_data['mobile_number'] = ''
+        if not existing.get('plan'):
+            patch_data['plan'] = 'free'
+        if existing.get('is_active') is None:
+            patch_data['is_active'] = True
+        if not existing.get('expires_at'):
+            patch_data['expires_at'] = (now + timedelta(days=30)).isoformat()
+
+        if patch_data:
+            patch_data['updated_at'] = now.isoformat()
+            try:
+                requests.patch(f"{url}?id=eq.{user_id}", json=patch_data, headers=headers, timeout=5)
+            except Exception as e:
+                logger.debug(f"[LoginView] Profile backfill PATCH notice: {e}")
 
 
 class RegisterView(APIView):
@@ -824,230 +979,219 @@ class RegisterView(APIView):
     permission_classes = []
 
     def post(self, request):
-        email = (request.data.get('email') or '').strip().lower()
-        password = request.data.get('password', '')
-        shop_name = (request.data.get('shop_name') or request.data.get('shopName') or '').strip()
-        owner_name = (request.data.get('owner_name') or request.data.get('ownerName') or '').strip()
-        mobile_number = (request.data.get('mobile_number') or request.data.get('mobileNumber') or request.data.get('phone') or '').strip()
+        data = request.data
+        email = (data.get('email') or '').strip().lower()
+        password = data.get('password', '')
+        shop_name = (data.get('shop_name') or data.get('shopName') or '').strip()
+        owner_name = (data.get('owner_name') or data.get('ownerName') or '').strip()
+        mobile_number = (data.get('mobile_number') or data.get('mobileNumber') or data.get('phone') or '').strip()
 
-        if not email or not password or not shop_name or not owner_name or not mobile_number:
-            return Response(
-                {"detail": "Please fill in all mandatory"},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        if len(password) < 6:
-            return Response(
-                {"detail": "Password must be at least 6 characters long."},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        if not supabase_url or not anon_key:
-            return Response(
-                {"detail": "Supabase service is not configured on the backend"},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
-
-        signup_url = f"{supabase_url}/auth/v1/signup"
-        headers = {
-            "apikey": anon_key,
-            "Content-Type": "application/json"
-        }
-
-        signup_payload = {
-            "email": email,
-            "password": password,
-            "shop_name": shop_name,
-            "shopName": shop_name,
-            "owner_name": owner_name,
-            "ownerName": owner_name,
-            "mobile_number": mobile_number,
-            "mobileNumber": mobile_number
-        }
+        if not all([email, password, shop_name, owner_name, mobile_number]):
+            return Response({"detail": "Please fill in all mandatory fields."},
+                            status=status.HTTP_400_BAD_REQUEST)
 
         try:
-            res = requests.post(
-                signup_url,
-                json=signup_payload,
-                headers=headers,
-                timeout=12
-            )
+            shop_name = validate_shop_name(shop_name)
+            owner_name = validate_owner_name(owner_name)
+            mobile_number = validate_mobile_number(mobile_number)
+            email = validate_registration_email(email)
+        except ValueError as val_err:
+            return Response({"detail": str(val_err)},
+                            status=status.HTTP_400_BAD_REQUEST)
+
+        if not password.strip() or len(password) < 6:
+            return Response({"detail": "Password must be at least 6 characters long."},
+                            status=status.HTTP_400_BAD_REQUEST)
+
+        if DjangoUser.objects.filter(username=email).exists():
+            return Response({"detail": "An account with this email already exists. Try logging in."},
+                            status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            with transaction.atomic():
+                user_obj = DjangoUser(username=email, email=email)
+                user_obj.set_password(password)
+                user_obj.save()
+
+                shop = Shop.objects.filter(supabase_email=email).first()
+                if shop:
+                    shop.name = shop_name
+                    shop.owner_name = owner_name
+                    shop.phone = mobile_number
+                    shop.email = shop.email or email
+                    shop.user = user_obj
+                    shop.save()
+                else:
+                    shop = Shop.objects.create(
+                        user=user_obj,
+                        supabase_email=email,
+                        email=email,
+                        name=shop_name,
+                        owner_name=owner_name,
+                        phone=mobile_number,
+                    )
 
         except Exception as e:
-            logger.error(f"[RegisterView] Connection error during signup: {e}")
-            return Response(
-                {"detail": "Unable to connect to registration server. Please check your internet connection."},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE
-            )
+            logger.error(f"[RegisterView] Local save failed: {e}")
+            return Response({"detail": "Could not create account. Please try again."},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-        if res.status_code not in (200, 201):
-            body = {}
-            try:
-                body = res.json()
-            except:
-                pass
-            msg = body.get('error_description') or body.get('msg') or body.get('message') or body.get('detail') or "Registration failed."
-            if "already registered" in msg.lower() or "user already exists" in msg.lower():
-                msg = "An account with this email already exists. Try logging in."
-            return Response({"detail": msg}, status=res.status_code if res.status_code < 500 else status.HTTP_400_BAD_REQUEST)
-
-        data = res.json()
-
-        user_data = data.get('user', {}) or {}
-        user_id = user_data.get('id')
-
-        session_data = data.get('session') or {}
-        access_token = (
-            data.get('access_token')
-            or session_data.get('access_token')
-        ) or None
-        refresh_token = (
-            data.get('refresh_token')
-            or session_data.get('refresh_token')
-        ) or None
-
-
-        identities = user_data.get('identities', None)
-        if identities is not None and len(identities) == 0:
-            return Response(
-                {"detail": "An account with this email already exists. Please log in instead."},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        needs_confirmation = not access_token
-
-
-        # saves data offline local db
-        user_obj, _ = DjangoUser.objects.update_or_create(
-            username=email,
-            defaults={'email': email}
-        )
-        user_obj.set_password(password)
-        user_obj.save()
-
-        # Isolate the shop
-        shop = Shop.objects.filter(supabase_user_id=user_id).first() if user_id else None
-        if not shop:
-            shop = Shop.objects.filter(supabase_email=email).first()
-
-        if shop:
-            if user_id:
-                shop.supabase_user_id = user_id
-            shop.name = shop_name
-            shop.owner_name = owner_name
-            shop.phone = mobile_number
-            shop.supabase_email = email
-            shop.user = user_obj
-            shop.save()
-        else:
-            shop = Shop.objects.create(
-                user=user_obj,
-                supabase_user_id=user_id,
-                supabase_email=email,
-                name=shop_name,
-                owner_name=owner_name,
-                phone=mobile_number
-            )
-
-        # Store local offline license
         try:
             LicenseManager.store_license('offline-active-license')
             LicenseManager.update_last_verified()
         except Exception as e:
             logger.warning(f"[RegisterView] License storage notice: {e}")
 
-        # update advance data after user creation in above
-        if user_id:
-            bearer_token = service_key or access_token
-            api_key_header = service_key or anon_key
 
-            if bearer_token:
-                try:
-                    expires_val = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
-                    now_val = datetime.now(timezone.utc).isoformat()
 
-                    prof_payload_full = {
-                        'id': user_id,
-                        'email': email,
-                        'shop_name': shop_name,
-                        'owner_name': owner_name,
-                        'mobile_number': mobile_number,
-                        'plan': 'free',
-                        'is_active': True,
-                        'expires_at': expires_val,
-                        'updated_at': now_val,
-                    }
-                    prof_payload_patch = {
-                        'email': email,
-                        'shop_name': shop_name,
-                        'owner_name': owner_name,
-                        'mobile_number': mobile_number,
-                        'plan': 'free',
-                        'is_active': True,
-                        'expires_at': expires_val,
-                        'updated_at': now_val,
-                    }
+        # Optional background sync to Supabase (non-blocking)
+        try:
+            cloud = self._sync_to_supabase(email, password, shop_name, owner_name, mobile_number)
+            if cloud.get('user_id'):
+                shop.supabase_user_id = cloud['user_id']
+                shop.save(update_fields=['supabase_user_id'])
+        except Exception as cloud_err:
+            logger.info(f"[RegisterView] Supabase sync notice: {cloud_err}")
 
-                    base_headers = {
-                        'Authorization': f'Bearer {bearer_token}',
-                        'apikey': api_key_header,
-                        'Content-Type': 'application/json',
-                    }
-
-                    patch_res = requests.patch(
-                        f"{supabase_url}/rest/v1/profiles?id=eq.{user_id}",
-                        json=prof_payload_patch,
-                        headers={**base_headers, 'Prefer': 'return=representation'},
-                        timeout=8
-                    )
-
-                    if patch_res.status_code in (200, 204):
-                        patched_rows = []
-                        try:
-                            patched_rows = patch_res.json() if patch_res.status_code == 200 else []
-                        except Exception:
-                            pass
-
-                        if patched_rows:
-                            logger.info(f"[RegisterView] Profile PATCH success for {user_id}")
-                        else:
-                            logger.info(f"[RegisterView] Profile PATCH matched 0 rows, trying POST upsert")
-                            post_res = requests.post(
-                                f"{supabase_url}/rest/v1/profiles",
-                                json=prof_payload_full,
-                                headers={**base_headers, 'Prefer': 'resolution=merge-duplicates,return=representation'},
-                                timeout=8
-                            )
-                            if post_res.status_code in (200, 201):
-                                logger.info(f"[RegisterView] Profile POST upsert success for {user_id}")
-                            else:
-                                logger.error(
-                                    f"[RegisterView] Profile POST upsert failed: "
-                                    f"status={post_res.status_code} body={post_res.text[:500]}"
-                                )
-                    else:
-                        logger.error(
-                            f"[RegisterView] Profile PATCH failed: "
-                            f"status={patch_res.status_code} body={patch_res.text[:500]}"
-                        )
-
-                except Exception as prof_err:
-                    logger.error(f"[RegisterView] Profile sync exception: {prof_err}")
-            else:
-                logger.warning(f"[RegisterView] No auth token available for profile sync - skipping")
+        refresh = RefreshToken.for_user(user_obj)
+        refresh['email'] = user_obj.email
+        refresh['shop_id'] = shop.id
 
         return Response({
             "status": "registered",
-            "needs_email_confirmation": needs_confirmation,
-            "access_token": access_token,
-            "refresh_token": refresh_token,
+            "needs_email_confirmation": False,
+            "access_token": str(refresh.access_token),
+            "refresh_token": str(refresh),
             "user": {
-                "id": user_id,
-                "email": email,
-                "is_offline": False
+                "id": user_obj.id,
+                "local_id": user_obj.id,
+                "email": user_obj.email,
+                "username": user_obj.username,
+                "is_offline": True,
             },
-            "shop": ShopSerializer(shop).data if shop else None
+            "shop": ShopSerializer(shop, context={'request': request}).data,
         }, status=status.HTTP_201_CREATED)
+
+    def _sync_to_supabase(self, email, password, shop_name, owner_name, mobile_number):
+        """Best-effort cloud sync. Never raises; always returns a dict."""
+        result = {'synced': False}
+
+        if not supabase_url or not anon_key:
+            logger.warning("[RegisterView] Supabase not configured, skipping cloud sync")
+            return result
+
+        try:
+            res = requests.post(
+                f"{supabase_url}/auth/v1/signup",
+                json={
+                    "email": email,
+                    "password": password,
+                    "data": {
+                        "shop_name": shop_name,
+                        "shopName": shop_name,
+                        "owner_name": owner_name,
+                        "ownerName": owner_name,
+                        "mobile_number": mobile_number,
+                        "mobileNumber": mobile_number,
+                    },
+                },
+                headers={"apikey": anon_key, "Content-Type": "application/json"},
+                timeout=8,
+            )
+
+            if res.status_code not in (200, 201):
+                logger.warning(f"[RegisterView] Supabase signup failed: {res.status_code} {res.text[:300]}")
+                return result
+
+            body = res.json()
+            user_data = body.get('user') or {}
+            session = body.get('session') or {}
+
+            if user_data.get('identities') == []:
+                logger.warning(f"[RegisterView] {email} already exists in Supabase")
+                return result
+
+            result['user_id'] = user_data.get('id')
+            result['access_token'] = body.get('access_token') or session.get('access_token')
+            result['refresh_token'] = body.get('refresh_token') or session.get('refresh_token')
+            result['synced'] = True
+
+            if result['user_id']:
+                self._sync_profile(result['user_id'], result['access_token'],
+                                   email, shop_name, owner_name, mobile_number)
+
+        except Exception as e:
+            logger.error(f"[RegisterView] Supabase sync error: {e}")
+
+        return result
+
+    def _sync_profile(self, user_id, access_token, email, shop_name, owner_name, mobile_number):
+        bearer_token = service_key or access_token
+        if not bearer_token:
+            logger.warning("[RegisterView] No token available for profile sync, skipping")
+            return
+
+        try:
+            now = datetime.now(timezone.utc)
+            profile = {
+                'email': email,
+                'shop_name': shop_name,
+                'owner_name': owner_name,
+                'mobile_number': mobile_number,
+                'plan': 'free',
+                'is_active': True,
+                'expires_at': (now + timedelta(days=30)).isoformat(),
+                'updated_at': now.isoformat(),
+            }
+            headers = {
+                'Authorization': f'Bearer {bearer_token}',
+                'apikey': service_key or anon_key,
+                'Content-Type': 'application/json',
+            }
+            url = f"{supabase_url}/rest/v1/profiles"
+
+            patch = requests.patch(f"{url}?id=eq.{user_id}", json=profile,
+                                   headers={**headers, 'Prefer': 'return=representation'}, timeout=8)
+
+            rows = patch.json() if patch.status_code == 200 else []
+            if patch.status_code in (200, 204) and rows:
+                return
+
+            post = requests.post(url, json={**profile, 'id': user_id},
+                                 headers={**headers, 'Prefer': 'resolution=merge-duplicates'}, timeout=8)
+            if post.status_code not in (200, 201, 204):
+                logger.error(f"[RegisterView] Profile upsert failed: {post.status_code} {post.text[:300]}")
+
+        except Exception as e:
+            logger.error(f"[RegisterView] Profile sync error: {e}")
+
+
+class CustomTokenRefreshView(TokenRefreshView):
+    """
+    Token refresh view supporting both 'refresh' and 'refresh_token' in payload,
+    and returning rotated access and refresh tokens.
+    """
+    authentication_classes = []
+    permission_classes = []
+
+    def post(self, request, *args, **kwargs):
+        data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+        if 'refresh' not in data and 'refresh_token' in data:
+            data['refresh'] = data['refresh_token']
+
+        serializer = self.get_serializer(data=data)
+        try:
+            serializer.is_valid(raise_exception=True)
+        except Exception:
+            return Response({"detail": "Invalid or expired refresh token. Please log in again."},
+                            status=status.HTTP_401_UNAUTHORIZED)
+
+        res_data = serializer.validated_data
+        if 'access' in res_data and 'access_token' not in res_data:
+            res_data['access_token'] = res_data['access']
+        if 'refresh' in res_data and 'refresh_token' not in res_data:
+            res_data['refresh_token'] = res_data['refresh']
+        return Response(res_data, status=status.HTTP_200_OK)
 
 
 class VerifyAdminPasswordView(APIView):
@@ -1059,60 +1203,42 @@ class VerifyAdminPasswordView(APIView):
         if not password:
             return Response({"valid": False, "detail": "Password is required."}, status=status.HTTP_400_BAD_REQUEST)
 
+        # 1. If user is currently authenticated via request, check their password directly
+        if request.user and request.user.is_authenticated:
+            if request.user.check_password(password):
+                return Response({"valid": True, "message": "Password verified."})
+            return Response({"valid": False, "detail": "Incorrect password."}, status=status.HTTP_403_FORBIDDEN)
+
+        # 2. If email is provided in request body
         email = (request.data.get('email') or '').strip().lower()
-        shop = getattr(request, 'shop', None)
-
-        if not email and shop:
-            email = shop.supabase_email or (shop.user.email if shop.user else shop.user.username if shop.user else None)
-
-        if not email and getattr(request, 'supabase_user', None):
-            email = request.supabase_user.get('email')
-
-        if not email:
-            active_shop = Shop.objects.first()
-            if active_shop:
-                email = active_shop.supabase_email or (active_shop.user.email if active_shop.user else None)
-
-        user = None
         if email:
-            user = authenticate(username=email, password=password)
-            if not user:
-                user_obj = DjangoUser.objects.filter(username__iexact=email).first() or DjangoUser.objects.filter(email__iexact=email).first()
-                if user_obj and user_obj.check_password(password):
-                    user = user_obj
+            user = (DjangoUser.objects.filter(username__iexact=email).first()
+                    or DjangoUser.objects.filter(email__iexact=email).first())
+            if user and user.check_password(password):
+                return Response({"valid": True, "message": "Password verified."})
 
-        if not user and shop and shop.user:
-            if shop.user.check_password(password):
-                user = shop.user
-
-        if not user and not email:
-            first_user = DjangoUser.objects.filter(is_superuser=True).first() or DjangoUser.objects.first()
-            if first_user and first_user.check_password(password):
-                user = first_user
-
-        # Supabase online verification if email known and local check didn't match
-        if not user and email:
-            if supabase_url and anon_key:
-                try:
-                    auth_url = f"{supabase_url}/auth/v1/token?grant_type=password"
-                    headers = {"apikey": anon_key, "Content-Type": "application/json"}
-                    res = requests.post(auth_url, json={"email": email, "password": password}, headers=headers, timeout=3)
-                    if res.status_code == 200:
-                        user_obj, _ = DjangoUser.objects.update_or_create(
-                            username=email,
-                            defaults={'email': email}
-                        )
-                        user_obj.set_password(password)
-                        user_obj.save()
-                        if shop and shop.user != user_obj:
-                            shop.user = user_obj
-                            shop.save()
-                        user = user_obj
-                except Exception as e:
-                    logger.warning(f"[VerifyAdminPassword] Supabase online check exception: {e}")
-
-        if user:
+        # 3. If request has active shop linked to a user
+        shop = getattr(request, 'shop', None)
+        if shop and shop.user and shop.user.check_password(password):
             return Response({"valid": True, "message": "Password verified."})
 
         return Response({"valid": False, "detail": "Incorrect admin password."}, status=status.HTTP_403_FORBIDDEN)
+
+
+class KarigarViewSet(viewsets.ModelViewSet):
+    serializer_class = KarigarSerializer
+    filterset_fields = ['is_active']
+    search_fields = ['name', 'phone', 'specialty']
+
+    def get_queryset(self):
+        shop = self.request.shop
+        if not shop:
+            return Karigar.objects.none()
+        return Karigar.objects.filter(shop=shop).order_by('name')
+
+    def perform_create(self, serializer):
+        serializer.save(shop=self.request.shop)
+
+    def perform_update(self, serializer):
+        serializer.save(shop=self.request.shop)
 

@@ -52,6 +52,25 @@ class OrderViewSet(viewsets.ModelViewSet):
     def perform_update(self, serializer):
         serializer.save(shop=self.request.shop)
 
+    @transaction.atomic
+    def update(self, request, *args, **kwargs):
+        if not request.shop:
+            return Response({"detail": "Shop not configured for this user."}, status=status.HTTP_400_BAD_REQUEST)
+        instance = self.get_object()
+        if 'items' in request.data or 'grand_total' in request.data or 'advance' in request.data or 'metal_rate' in request.data:
+            from .services import update_order
+            try:
+                updated_order = update_order(instance.id, request.data, request.shop)
+                serializer = self.get_serializer(updated_order)
+                return Response(serializer.data, status=status.HTTP_200_OK)
+            except ValueError as e:
+                return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        return super().update(request, *args, **kwargs)
+
+    @transaction.atomic
+    def partial_update(self, request, *args, **kwargs):
+        return self.update(request, *args, **kwargs)
+
     def perform_destroy(self, instance):
         if instance.old_purchase_voucher:
             from apps.old_purchases.services import release_voucher
@@ -84,7 +103,6 @@ class OrderViewSet(viewsets.ModelViewSet):
         inventory_id = request.data.get('inventory_id')
         product_name = request.data.get('product_name')
         net_weight = request.data.get('net_weight')
-
         try:
             item = order.items.get(id=item_id)
             if inventory_id:
@@ -108,4 +126,3 @@ class OrderViewSet(viewsets.ModelViewSet):
             return Response({'error': 'Item not found in this order'}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
-

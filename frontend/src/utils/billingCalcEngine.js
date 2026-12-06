@@ -97,54 +97,93 @@ export function calculateBill(p) {
 
   const totalGst = r2(cgst + sgst + igst);
 
-  // ── 5. Determine old settlement value ──
-  let effectiveOldValue = 0; // The credit value of old metal
-  let oldMV = 0;             // Raw old metal value (before deduction)
-  let oldDeductAmt = 0;      // Deduction amount
+  const oldVoucherAmount = safe(p.oldVoucherAmount);
+
+  let effectiveOldValue = 0;
+  let oldMV = 0;
+  let oldDeductAmt = 0;
   let hasOld = false;
+  let effectiveOldVoucherValue = 0;
 
   if (oldMode === 'value' && oldValueDirect > 0) {
-    // Direct value entry — user has pre-calculated the old metal worth
-    effectiveOldValue = oldValueDirect;
-    oldMV = oldValueDirect;    // For display: treat direct value as the "metal value"
-    oldDeductAmt = 0;          // No deduction breakdown available
-    hasOld = true;
-  } else if (oldMode === 'voucher' && oldVoucherRateMode === 'saved') {
     effectiveOldValue = oldValueDirect;
     oldMV = oldValueDirect;
     oldDeductAmt = 0;
     hasOld = true;
-  } else if ((oldMode === 'weight' || (oldMode === 'voucher' && oldVoucherRateMode === 'current')) && oldWt > 0) {
+  } else if (oldMode === 'voucher') {
+    hasOld = true;
+    if (oldVoucherRateMode === 'current' && oldWt > 0) {
+      oldMV = r2(oldWt * metalRate);
+      if (oldWt <= totalWeight) {
+        effectiveOldValue = oldMV;
+        oldDeductAmt = 0;
+      } else {
+        const excessWt = r2(oldWt - totalWeight);
+        const excessValue = r2(excessWt * metalRate);
+        oldDeductAmt = r2(excessValue * (oldDeductPct / 100));
+        effectiveOldValue = r2(excessValue - oldDeductAmt);
+      }
+    } else {
+      const val = oldVoucherAmount > 0 ? oldVoucherAmount : oldValueDirect;
+      effectiveOldValue = val;
+      oldMV = val;
+      oldDeductAmt = 0;
+    }
+    effectiveOldVoucherValue = effectiveOldValue;
+  } else if (oldMode === 'weight' && oldWt > 0) {
     oldMV = r2(oldWt * metalRate);
     hasOld = true;
-
     if (oldWt <= totalWeight) {
-      // Old < New: no deduction applied — old value = oldWeight × rate
       effectiveOldValue = oldMV;
       oldDeductAmt = 0;
     } else {
-      // Old > New: deduction applied on the EXCESS weight only
-      // Step 1: excess metal value
       const excessWt = r2(oldWt - totalWeight);
       const excessValue = r2(excessWt * metalRate);
-      // Step 2: deduction on excess
       oldDeductAmt = r2(excessValue * (oldDeductPct / 100));
-      const afterDeduction = r2(excessValue - oldDeductAmt);
-      // effectiveOldValue = afterDeduction + (newWeight portion at full rate, no deduction)
-      // But conceptually: return amount = afterDeduction, making is subtracted separately
-      // We store the full picture and handle below
-      effectiveOldValue = afterDeduction;
-      // Recalculate oldMV to represent total old metal value for display
+      effectiveOldValue = r2(excessValue - oldDeductAmt);
+    }
+  } else if (oldMode === 'both') {
+    hasOld = true;
+    if (oldVoucherAmount > 0 || (p.oldVoucherNo && String(p.oldVoucherNo).trim())) {
+      let vVal = oldVoucherAmount;
+      if (oldVoucherRateMode === 'current' && oldWt > 0) {
+        oldMV = r2(oldWt * metalRate);
+        if (oldWt <= totalWeight) {
+          vVal = oldMV;
+        } else {
+          const excessWt = r2(oldWt - totalWeight);
+          const excessValue = r2(excessWt * metalRate);
+          oldDeductAmt = r2(excessValue * (oldDeductPct / 100));
+          vVal = r2(excessValue - oldDeductAmt);
+        }
+      } else {
+        oldMV = vVal;
+      }
+      effectiveOldVoucherValue = vVal;
+      effectiveOldValue = r2(vVal + oldValueDirect);
+    } else if (oldWt > 0) {
       oldMV = r2(oldWt * metalRate);
+      let wtVal = 0;
+      if (oldWt <= totalWeight) {
+        wtVal = oldMV;
+      } else {
+        const excessWt = r2(oldWt - totalWeight);
+        const excessValue = r2(excessWt * metalRate);
+        oldDeductAmt = r2(excessValue * (oldDeductPct / 100));
+        wtVal = r2(excessValue - oldDeductAmt);
+      }
+      effectiveOldValue = r2(wtVal + oldValueDirect);
+    } else {
+      effectiveOldValue = oldValueDirect;
+      oldMV = oldValueDirect;
     }
   }
 
-  // ── 6. Scenario branching ──
   let subtotal, netTotal, grandTotal, preRound;
-  let transactionType = 'payable'; // 'payable' | 'return'
+  let transactionType = 'payable';
 
-  const isValueLike = oldMode === 'value' || (oldMode === 'voucher' && oldVoucherRateMode === 'saved');
-  const isWeightLike = oldMode === 'weight' || (oldMode === 'voucher' && oldVoucherRateMode === 'current');
+  const isValueLike = oldMode === 'value' || (oldMode === 'voucher' && oldVoucherRateMode === 'saved') || (oldMode === 'both' && (oldVoucherAmount > 0 || oldWt <= totalWeight));
+  const isWeightLike = oldMode === 'weight' || (oldMode === 'voucher' && oldVoucherRateMode === 'current') || (oldMode === 'both' && oldVoucherAmount === 0 && oldWt > 0);
 
   if (!hasOld) {
     // ═══ SCENARIO 1: Normal (no old metal) ═══
@@ -256,12 +295,14 @@ export function calculateBill(p) {
 
     hasOld,
     oldMode,
-    oldWt:          oldMode === 'weight' ? oldWt : 0,
+    oldWt: (oldMode === 'weight' || (oldMode === 'both' && !oldVoucherAmount)) ? oldWt : 0,
     oldMV,
     oldDeductAmt,
-    oldDeductPct:   oldMode === 'weight' ? oldDeductPct : 0,
+    oldDeductPct: (oldMode === 'weight' || (oldMode === 'both' && !oldVoucherAmount)) ? oldDeductPct : 0,
     effectiveOldValue,
-    oldValueDirect: oldMode === 'value' ? oldValueDirect : 0,
+    effectiveOldVoucherValue,
+    oldValueDirect: (oldMode === 'value' || oldMode === 'both') ? oldValueDirect : 0,
+    oldVoucherAmount: (oldMode === 'voucher' || oldMode === 'both') ? oldVoucherAmount : 0,
 
     hallmarkAmt,
     gstBase,

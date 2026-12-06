@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useCallback } from 'react';
+import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api, { extractList } from '../../lib/axios';
 import PrintPreviewModal from '../pdfs/PrintPreviewModal';
@@ -8,6 +8,7 @@ import { fmtCurrency as fmt, fmtInt, amountWords } from '../../utils/billingCalc
 import { shortNo } from '../../utils/formatters';
 import useTabRefresh from '../../hooks/useTabRefresh';
 import { verifyAdminPassword } from '../../services/authService';
+import { useTabs } from '../../contexts/TabContext';
 import '../auth/auth.css';
 
 const statusMap = { Paid: 'success', Pending: 'warning', Partial: 'info', Cancelled: 'danger' };
@@ -16,6 +17,8 @@ const statusBadge = (s) => <span className={`badge badge--${statusMap[s] || 'pri
 
 function AdvanceHoverCell({ advance, advanceHistory = [], grandTotal = 0 }) {
   const [open, setOpen] = useState(false);
+  const [placement, setPlacement] = useState('bottom');
+  const cellRef = useRef(null);
   const activeHistory = (advanceHistory || []).filter(a => a.status !== 'cancelled' && !a.isRefund);
   const refundHistory = (advanceHistory || []).filter(a => a.status !== 'cancelled' && a.isRefund);
   const historySum = activeHistory.reduce((s, a) => s + (a.amount || 0), 0) - refundHistory.reduce((s, a) => s + (a.amount || 0), 0);
@@ -28,10 +31,24 @@ function AdvanceHoverCell({ advance, advanceHistory = [], grandTotal = 0 }) {
 
   const balanceDue = Math.max(0, grandTotal - totalAdv);
 
+  const handleMouseEnter = () => {
+    if (cellRef.current) {
+      const rect = cellRef.current.getBoundingClientRect();
+      const spaceBelow = window.innerHeight - rect.bottom;
+      if (spaceBelow < 280) {
+        setPlacement('top');
+      } else {
+        setPlacement('bottom');
+      }
+    }
+    setOpen(true);
+  };
+
   return (
     <div
+      ref={cellRef}
       className="advance-hover-cell"
-      onMouseEnter={() => setOpen(true)}
+      onMouseEnter={handleMouseEnter}
       onMouseLeave={() => setOpen(false)}
       style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', gap: 5 }}
     >
@@ -47,7 +64,7 @@ function AdvanceHoverCell({ advance, advanceHistory = [], grandTotal = 0 }) {
         <i className="fa-solid fa-circle-info" style={{ fontSize: '0.7rem', color: 'var(--text-muted)', opacity: 0.7 }} />
       )}
       {open && (
-        <div className="advance-popover" onClick={e => e.stopPropagation()}>
+        <div className={`advance-popover advance-popover--${placement}`} onClick={e => e.stopPropagation()}>
           <div className="advance-popover__header">
             <div className="advance-popover__title">
               <i className="fa-solid fa-receipt" style={{ color: 'var(--color-primary)' }} />
@@ -133,7 +150,7 @@ function AdvanceHoverCell({ advance, advanceHistory = [], grandTotal = 0 }) {
   );
 }
 
-function BillDetailModal({ bill, onClose, onPrint }) {
+function BillDetailModal({ bill, onClose, onPrint, onEdit }) {
   const navigate = useNavigate();
   if (!bill) return null;
 
@@ -367,8 +384,30 @@ function BillDetailModal({ bill, onClose, onPrint }) {
                 {(bill.oldSettlementMode === 'voucher') && (
                   <div className="flex justify-between">
                     <span style={{ color: 'var(--text-tertiary)' }}>(−) Old Metal (Voucher #{bill.oldPurchaseVoucherNo})</span>
-                    <span style={{ color: 'var(--color-danger)' }}>−{fmt(bill.oldVoucherRateUsed === 'current' ? bill.oldValue : bill.oldValueDirect || bill.oldValue)}</span>
+                    <span style={{ color: 'var(--color-danger)' }}>−{fmt(bill.oldValue)}</span>
                   </div>
+                )}
+                {(bill.oldSettlementMode === 'both') && (
+                  <>
+                    {bill.oldPurchaseVoucherNo && (
+                      <div className="flex justify-between">
+                        <span style={{ color: 'var(--text-tertiary)' }}>(−) Voucher #{bill.oldPurchaseVoucherNo}</span>
+                        <span style={{ color: 'var(--color-danger)' }}>−{fmt(Math.max(0, bill.oldValue - bill.oldValueDirect))}</span>
+                      </div>
+                    )}
+                    {bill.oldWt > 0 && !bill.oldPurchaseVoucherNo && (
+                      <div className="flex justify-between">
+                        <span style={{ color: 'var(--text-tertiary)' }}>(−) Old Metal ({bill.oldWt.toFixed(3)}g)</span>
+                        <span style={{ color: 'var(--color-danger)' }}>−{fmt(Math.max(0, bill.oldValue - bill.oldValueDirect))}</span>
+                      </div>
+                    )}
+                    {bill.oldValueDirect > 0 && (
+                      <div className="flex justify-between">
+                        <span style={{ color: 'var(--text-tertiary)' }}>(−) Old Metal (Direct)</span>
+                        <span style={{ color: 'var(--color-danger)' }}>−{fmt(bill.oldValueDirect)}</span>
+                      </div>
+                    )}
+                  </>
                 )}
                 {(!bill.oldSettlementMode || bill.oldSettlementMode === 'none') && bill.oldValue > 0 && (
                   <div className="flex justify-between">
@@ -402,6 +441,9 @@ function BillDetailModal({ bill, onClose, onPrint }) {
               <i className="fa-solid fa-wallet"></i> Issue Credit Note
             </button>
           )}
+          <button className="btn btn--outline" onClick={() => { onClose(); onEdit(bill); }}>
+            <i className="fa-solid fa-pen-to-square"></i> Edit Bill
+          </button>
           <button className="btn btn--ghost" onClick={onClose}>Close</button>
           <button className="btn btn--primary" onClick={onPrint}><i className="fa-solid fa-print"></i> Print Bill</button>
         </div>
@@ -410,7 +452,89 @@ function BillDetailModal({ bill, onClose, onPrint }) {
   );
 }
 
+function EditBillModal({ bill, onClose, onConfirm }) {
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
 
+  const handleVerify = async () => {
+    if (!password) {
+      setError('Please enter your admin password.');
+      return;
+    }
+
+    try {
+      setLoading(true);
+      setError('');
+      const auth = await verifyAdminPassword(password);
+      if (!auth.success) {
+        setError(auth.error || 'Incorrect admin password.');
+        return;
+      }
+      onConfirm(bill);
+      onClose();
+    } catch (err) {
+      setError('Verification failed. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <>
+      <div className="overlay" onClick={onClose} />
+      <div className="modal" style={{ maxWidth: 420 }}>
+        <div className="modal__header">
+          <h2 className="modal__title" style={{ color: 'var(--color-primary)' }}>
+            <i className="fa-solid fa-lock" style={{ marginRight: 8 }}></i>
+            Edit Bill Authorization
+          </h2>
+          <button className="btn btn--ghost btn--sm btn--icon" onClick={onClose}><i className="fa-solid fa-xmark"></i></button>
+        </div>
+        <div className="modal__body">
+          <p style={{ fontSize: 'var(--text-base)', color: 'var(--text-secondary)', marginBottom: 'var(--space-2)' }}>
+            Editing <strong style={{ color: 'var(--text-primary)' }}>{bill?.id}</strong> for <strong style={{ color: 'var(--text-primary)' }}>{bill?.customer}</strong> is password protected.
+          </p>
+          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', marginBottom: 'var(--space-4)' }}>
+            Enter your admin password to open this bill for modification.
+          </p>
+          <div className="form-group" style={{ marginBottom: 'var(--space-2)' }}>
+            <label className="form-label">Admin Password *</label>
+            <div className="auth-input-wrap">
+              <input
+                className={`form-input${error ? ' form-input--error' : ''}`}
+                type={showPassword ? 'text' : 'password'}
+                placeholder="Enter admin password"
+                value={password}
+                onChange={e => { setPassword(e.target.value); setError(''); }}
+                onKeyDown={e => e.key === 'Enter' && handleVerify()}
+                autoFocus
+                id="edit-bill-password"
+              />
+              <button
+                type="button"
+                className="auth-reveal"
+                onClick={() => setShowPassword(prev => !prev)}
+                tabIndex="-1"
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+              >
+                <i className={`fa-solid ${showPassword ? 'fa-eye-slash' : 'fa-eye'}`}></i>
+              </button>
+            </div>
+            {error && <div className="form-error">{error}</div>}
+          </div>
+        </div>
+        <div className="modal__footer">
+          <button className="btn btn--ghost" onClick={onClose}>Cancel</button>
+          <button className="btn btn--primary" onClick={handleVerify} disabled={loading || !password}>
+            <i className={`fa-solid ${loading ? 'fa-spinner fa-spin' : 'fa-pen-to-square'}`}></i> Verify & Edit
+          </button>
+        </div>
+      </div>
+    </>
+  );
+}
 
 function DeleteModal({ bill, onClose, onConfirm }) {
   const [password, setPassword] = useState('');
@@ -547,6 +671,7 @@ export default function BillsList({ isActive = true }) {
     oldValueDirect: parseFloat(b.old_value_direct || 0),
     oldSettlementMode: b.old_settlement_mode || 'none',
     oldPurchaseVoucherNo: b.old_purchase_voucher_no || '',
+    oldPurchaseVoucherDate: b.old_purchase_voucher_date || '',
     oldVoucherRateUsed: b.old_voucher_rate_used || 'saved',
     oldMetalRawValue: parseFloat(b.old_metal_raw_value || 0),
     oldDeductPercent: parseFloat(b.old_deduct_percent || 0),
@@ -565,7 +690,7 @@ export default function BillsList({ isActive = true }) {
       receiptNo: adv.receipt_no || '',
       amount: parseFloat(adv.amount) || 0,
       paymentMode: adv.payment_mode || 'cash',
-      date: adv.payment_date ? new Date(adv.payment_date).toLocaleDateString('en-IN') : '',
+      date: adv.payment_date || '',
       notes: adv.notes || '',
       status: adv.status || 'active',
       isRefund: adv.is_refund || false,
@@ -636,10 +761,18 @@ export default function BillsList({ isActive = true }) {
   // Re-fetch when this tab regains focus or the global refresh fires
   useTabRefresh(() => fetchBills(page, search, typeFilter), isActive);
 
+  const { openTab } = useTabs();
+
   /* Modals */
   const [viewBill, setViewBill] = useState(null);
   const [deleteBill, setDeleteBill] = useState(null);
+  const [editBill, setEditBill] = useState(null);
   const [printData, setPrintData] = useState(null);
+
+  const handleEditConfirm = (b) => {
+    const bType = b.billType === 'Estimate' ? 'Estimate' : 'Invoice';
+    openTab(`/billing?id=edit-bill-${b.dbId}&bill_id=${b.dbId}&type=${bType}&edit=true`, `Edit Bill ${b.id}`);
+  };
 
   const statuses = ['All', 'Paid', 'Pending', 'Partial', 'Cancelled'];
   const types = ['All', 'Invoice', 'Estimate'];
@@ -702,12 +835,29 @@ export default function BillsList({ isActive = true }) {
     } else if (bill.oldSettlementMode === 'voucher') {
       oldMetal = {
         weight: bill.oldWt,
-        value: bill.oldVoucherRateUsed === 'current' ? bill.oldValue : bill.oldValueDirect || bill.oldValue,
+        value: bill.oldValue,
         mode: 'voucher',
-        rawValue: bill.oldMetalRawValue || (bill.oldVoucherRateUsed === 'current' ? bill.oldValue : bill.oldValueDirect || bill.oldValue),
+        rawValue: bill.oldMetalRawValue || bill.oldValue,
         deductPct: bill.oldDeductPercent || 0,
         deductAmt: bill.oldDeductAmount || 0,
         voucherNo: bill.oldPurchaseVoucherNo,
+        voucherDate: bill.oldPurchaseVoucherDate,
+        voucherValue: bill.oldValue,
+        directValue: 0,
+        rateUsed: bill.oldVoucherRateUsed,
+      };
+    } else if (bill.oldSettlementMode === 'both') {
+      oldMetal = {
+        weight: bill.oldWt,
+        value: bill.oldValue,
+        mode: 'both',
+        rawValue: bill.oldMetalRawValue || bill.oldValue,
+        deductPct: bill.oldDeductPercent || 0,
+        deductAmt: bill.oldDeductAmount || 0,
+        voucherNo: bill.oldPurchaseVoucherNo,
+        voucherDate: bill.oldPurchaseVoucherDate,
+        voucherValue: Math.max(0, bill.oldValue - bill.oldValueDirect),
+        directValue: bill.oldValueDirect,
         rateUsed: bill.oldVoucherRateUsed,
       };
     } else if (bill.oldValue > 0) {
@@ -873,13 +1023,13 @@ export default function BillsList({ isActive = true }) {
               <th>Invoice #</th>
               <th>Customer</th>
               <th>Type</th>
-              <th>Metal</th>
-              <th>Items</th>
+              <th className="col-hide-md">Metal</th>
+              <th className="col-hide-sm">Items</th>
               <th>Amount</th>
-              <th>Advance</th>
-              <th>Payment</th>
+              <th className="col-hide-md">Advance</th>
+              <th className="col-hide-lg">Payment</th>
               <th>Status</th>
-              <th>Date</th>
+              <th className="col-hide-md">Date</th>
               <th style={{ textAlign: 'center' }}>Actions</th>
             </tr>
           </thead>
@@ -914,18 +1064,19 @@ export default function BillsList({ isActive = true }) {
                   <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>{bill.phone}</div>
                 </td>
                 <td><span className={`badge badge--${bill.billType === 'Invoice' ? 'primary' : 'info'}`} style={{ fontSize: '0.6rem' }}>{bill.billType}</span></td>
-                <td style={{ fontSize: 'var(--text-sm)' }}>{bill.metal}</td>
-                <td style={{ fontWeight: 500 }}>{(bill.items || []).length}</td>
+                <td className="col-hide-md" style={{ fontSize: 'var(--text-sm)' }}>{bill.metal}</td>
+                <td className="col-hide-sm" style={{ fontWeight: 500 }}>{(bill.items || []).length}</td>
                 <td style={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{fmtInt(bill.finalAmount)}</td>
-                <td onClick={e => e.stopPropagation()}>
+                <td className="col-hide-md" onClick={e => e.stopPropagation()}>
                   <AdvanceHoverCell advance={bill.advance} advanceHistory={bill.advanceHistory} grandTotal={bill.finalAmount} />
                 </td>
-                <td style={{ fontSize: 'var(--text-sm)' }}>{bill.payment}</td>
+                <td className="col-hide-lg" style={{ fontSize: 'var(--text-sm)' }}>{bill.payment}</td>
                 <td>{statusBadge(bill.status)}</td>
-                <td style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>{new Date(bill.date).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true })}</td>
+                <td className="col-hide-md" style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>{new Date(bill.date).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true })}</td>
                 <td onClick={e => e.stopPropagation()} style={{ textAlign: 'center' }}>
                   <div className="flex gap-2" style={{ justifyContent: 'center' }}>
                     <button className="btn btn--ghost btn--sm btn--icon" title="View" onClick={() => setViewBill(bill)}><i className="fa-solid fa-eye"></i></button>
+                    <button className="btn btn--ghost btn--sm btn--icon" title="Edit Bill" onClick={() => setEditBill(bill)}><i className="fa-solid fa-pen-to-square"></i></button>
                     <button className="btn btn--ghost btn--sm btn--icon" title="Print" onClick={() => handlePrint(bill)}><i className="fa-solid fa-print"></i></button>
                     <button className="btn btn--ghost btn--sm btn--icon" title="Delete" style={{ color: 'var(--color-danger)' }} onClick={() => setDeleteBill(bill)}><i className="fa-solid fa-trash-can"></i></button>
                   </div>
@@ -952,7 +1103,8 @@ export default function BillsList({ isActive = true }) {
         )}
       </div>
 
-      {viewBill && <BillDetailModal bill={viewBill} onClose={() => setViewBill(null)} onPrint={() => { setViewBill(null); handlePrint(viewBill); }} />}
+      {viewBill && <BillDetailModal bill={viewBill} onClose={() => setViewBill(null)} onPrint={() => { setViewBill(null); handlePrint(viewBill); }} onEdit={(bill) => setEditBill(bill)} />}
+      {editBill && <EditBillModal bill={editBill} onClose={() => setEditBill(null)} onConfirm={handleEditConfirm} />}
       {deleteBill && <DeleteModal bill={deleteBill} onClose={() => setDeleteBill(null)} onConfirm={handleDelete} />}
       <PrintPreviewModal isOpen={!!printData} data={printData} onClose={() => setPrintData(null)} />
     </div>

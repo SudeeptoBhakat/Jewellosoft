@@ -218,13 +218,13 @@ export default function CreditNotesList({ isActive = true }) {
             <tr>
               <th>CN Number</th>
               <th>Customer</th>
-              <th>Source Invoice</th>
-              <th>Reason</th>
+              <th className="col-hide-md">Source Invoice</th>
+              <th className="col-hide-lg">Reason</th>
               <th className="txt-right">Total Credit</th>
               <th className="txt-right">Remaining</th>
               <th>Status</th>
-              <th>Expiry</th>
-              <th>Date</th>
+              <th className="col-hide-lg">Expiry</th>
+              <th className="col-hide-md">Date</th>
               <th style={{ textAlign: 'center' }}>Actions</th>
             </tr>
           </thead>
@@ -255,15 +255,15 @@ export default function CreditNotesList({ isActive = true }) {
                   <div style={{ fontWeight: 500 }}>{cn.customer_detail?.name || 'Walk-in'}</div>
                   <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>{cn.customer_detail?.phone || ''}</div>
                 </td>
-                <td>{cn.source_invoice_no ? <span style={{ fontFamily: 'monospace' }} title={cn.source_invoice_no}>{shortNo(cn.source_invoice_no)}</span> : <span style={{ color: 'var(--text-muted)' }}>—</span>}</td>
-                <td style={{ maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={cn.reason}>{cn.reason}</td>
+                <td className="col-hide-md">{cn.source_invoice_no ? <span style={{ fontFamily: 'monospace' }} title={cn.source_invoice_no}>{shortNo(cn.source_invoice_no)}</span> : <span style={{ color: 'var(--text-muted)' }}>—</span>}</td>
+                <td className="col-hide-lg" style={{ maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={cn.reason}>{cn.reason}</td>
                 <td className="txt-right" style={{ fontWeight: 600 }}>{fmt(cn.credit_amount)}</td>
                 <td className="txt-right" style={{ fontWeight: 700, color: 'var(--color-accent)' }}>{fmt(cn.remaining_amount)}</td>
                 <td>{statusBadge(cn.status)}</td>
-                <td style={{ fontSize: 'var(--text-sm)', color: cn.is_expired ? 'var(--color-danger)' : 'var(--text-secondary)' }}>
+                <td className="col-hide-lg" style={{ fontSize: 'var(--text-sm)', color: cn.is_expired ? 'var(--color-danger)' : 'var(--text-secondary)' }}>
                   {cn.expires_at ? new Date(cn.expires_at).toLocaleDateString('en-IN') : <span style={{ color: 'var(--text-muted)' }}>No Expiry</span>}
                 </td>
-                <td style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
+                <td className="col-hide-md" style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
                   {new Date(cn.created_at).toLocaleDateString('en-IN')}
                 </td>
                 <td onClick={e => e.stopPropagation()} style={{ textAlign: 'center' }}>
@@ -297,10 +297,13 @@ export default function CreditNotesList({ isActive = true }) {
             setShowCreateModal(false);
             setSearchParams({});
           }}
-          onSave={() => {
+          onSave={(newCn, shouldPrint) => {
             setShowCreateModal(false);
             setSearchParams({});
             loadCreditNotes();
+            if (shouldPrint && newCn) {
+              handlePrint(newCn);
+            }
           }}
           validityDays={validityDays}
           initialCustomerId={initCustId}
@@ -796,8 +799,8 @@ function CreateCreditNoteModal({ onClose, onSave, validityDays, initialCustomerI
     }
   }, [selectedItemIds, customItemAmounts, selectedInvoice, invoiceItems]);
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const handleSubmit = async (e, shouldPrint = false) => {
+    if (e && e.preventDefault) e.preventDefault();
     if (!custName.trim()) return toast.error('Customer name is required.');
     if (!amount || parseFloat(amount) <= 0) return toast.error('Please enter a valid credit amount.');
     if (!reason.trim()) return toast.error('Reason is required.');
@@ -824,9 +827,9 @@ function CreateCreditNoteModal({ onClose, onSave, validityDays, initialCustomerI
         source_invoice_id: selectedInvoiceId ? parseInt(selectedInvoiceId) : null,
       };
 
-      await api.post('/billing/credit-notes/', payload);
+      const res = await api.post('/billing/credit-notes/', payload);
       toast.success('Credit Note issued successfully!');
-      onSave();
+      onSave(res.data, shouldPrint);
     } catch (err) {
       console.error(err);
       toast.error(err.response?.data?.detail || 'Failed to create Credit Note.');
@@ -1206,9 +1209,19 @@ function CreateCreditNoteModal({ onClose, onSave, validityDays, initialCustomerI
 
           </div>
 
-          <div className="modal__footer" style={{ flexShrink: 0, borderTop: '1px solid var(--border-primary)' }}>
+          <div className="modal__footer" style={{ flexShrink: 0, borderTop: '1px solid var(--border-primary)', display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-2)' }}>
             <button type="button" className="btn btn--ghost" onClick={onClose} disabled={submitting}>
               Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn--secondary"
+              style={{ gap: 8 }}
+              disabled={submitting}
+              onClick={(e) => handleSubmit(e, true)}
+            >
+              <i className="fa-solid fa-print" />
+              Issue & Print
             </button>
             <button type="submit" className="btn btn--primary" style={{ gap: 8 }} disabled={submitting}>
               {submitting ? <div className="spinner" style={{ width: 16, height: 16 }} /> : <i className="fa-solid fa-wallet" />}

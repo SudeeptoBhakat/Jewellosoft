@@ -66,6 +66,7 @@ INSTALLED_APPS = [
     'apps.core',
     'apps.old_purchases',
     'apps.dues',
+    'apps.marketing',
 ]
 
 MIDDLEWARE = [
@@ -134,7 +135,9 @@ MEDIA_ROOT.mkdir(exist_ok=True)
 
 # ── REST Framework Global Config ─────────────────────────────────────
 REST_FRAMEWORK = {
-    'DEFAULT_AUTHENTICATION_CLASSES': [],
+    'DEFAULT_AUTHENTICATION_CLASSES': [
+        'rest_framework_simplejwt.authentication.JWTAuthentication',
+    ],
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.AllowAny',
     ],
@@ -150,9 +153,14 @@ REST_FRAMEWORK = {
 
 # ── SimpleJWT Config ─────────────────────────────────────────────────
 SIMPLE_JWT = {
-    'ACCESS_TOKEN_LIFETIME': timedelta(hours=1),
+    'ACCESS_TOKEN_LIFETIME': timedelta(hours=2),
     'REFRESH_TOKEN_LIFETIME': timedelta(days=7),
+    'ROTATE_REFRESH_TOKENS': True,
+    'BLACKLIST_AFTER_ROTATION': False,
+    'UPDATE_LAST_LOGIN': True,
     'AUTH_HEADER_TYPES': ('Bearer',),
+    'USER_ID_FIELD': 'id',
+    'USER_ID_CLAIM': 'user_id',
 }
 
 # ── CORS Config ──────────────────────────────────────────────────────

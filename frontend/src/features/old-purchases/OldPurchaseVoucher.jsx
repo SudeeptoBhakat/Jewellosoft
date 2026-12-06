@@ -11,6 +11,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useTabs } from '../../contexts/TabContext';
 import { toast } from '../../utils/toast';
 import PrintPreviewModal from '../pdfs/PrintPreviewModal';
+import OldPurchaseVoucherPDF from './OldPurchaseVoucherPDF';
 
 const fmt = (n) => `₹${Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -265,17 +266,24 @@ export default function OldPurchaseVoucher({ tabId, isActive }) {
   // form state for the pre-save preview, or the saved backend record).
   const buildVoucherDocData = (voucherObj) => {
     const finalCustName = custName.trim() || 'Walk-in';
+    let activeShop = shop;
+    if (!activeShop?.name) {
+      try {
+        const cached = localStorage.getItem('jewellosoft_shop_info');
+        if (cached) activeShop = JSON.parse(cached);
+      } catch {}
+    }
     return {
       isVoucher: true,
-      template: shop?.pdf_template || 'classic',
+      template: activeShop?.pdf_template || 'classic',
       shop: {
-        name: shop?.name || 'My Jewellery Shop',
-        address: shop?.address || '',
-        phone: shop?.phone || '',
-        email: shop?.email || '',
-        gst_number: shop?.gst_number || '',
-        pan_number: shop?.pan_number || '',
-        watermark_logo_url: shop?.watermark_logo || null,
+        name: activeShop?.name || 'My Jewellery Shop',
+        address: activeShop?.address || '',
+        phone: activeShop?.phone || '',
+        email: activeShop?.email || '',
+        gst_number: activeShop?.gst_number || '',
+        pan_number: activeShop?.pan_number || '',
+        watermark_logo_url: activeShop?.watermark_logo || null,
       },
       customer: { name: finalCustName, phone: custMobile, address: custAddress },
       voucher: voucherObj,
@@ -310,6 +318,17 @@ export default function OldPurchaseVoucher({ tabId, isActive }) {
     if (!savedVoucher) return { success: false };
     return { success: true, data: buildVoucherDocData(savedVoucher) };
   };
+
+  useEffect(() => {
+    const keyHandler = (e) => {
+      if (!isActive) return;
+      if (e.ctrlKey && e.key === 's') { e.preventDefault(); handleSave(true); }
+      if (e.ctrlKey && e.key === 'p') { e.preventDefault(); handleSaveAndPrint(); }
+      if (e.key === 'Escape') { closeTab(tabId); }
+    };
+    document.addEventListener('keydown', keyHandler);
+    return () => document.removeEventListener('keydown', keyHandler);
+  }, [isActive, tabId]);
 
   const isEdit = voucherId && !voucherId.startsWith('old-purchases');
   const isAdjusted = status !== 'not_adjusted';
@@ -513,6 +532,10 @@ export default function OldPurchaseVoucher({ tabId, isActive }) {
           data={printData}
           onClose={() => setPrintData(null)}
           onConfirmPrint={handleConfirmPrint}
+          onAfterPrint={() => {
+            setPrintData(null);
+            closeTabAndSwitch(tabId, '/old-purchases/list', 'Vouchers List');
+          }}
           isVoucher={true}
           CustomPDFTemplate={OldPurchaseVoucherPDF}
         />

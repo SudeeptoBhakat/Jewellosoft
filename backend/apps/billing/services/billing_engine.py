@@ -1,19 +1,3 @@
-"""
-═══════════════════════════════════════════════════════════════
- JewelloSoft — Backend Billing Calculation Engine
- 
- Single source of truth for server-side bill calculations.
- Mirrors the frontend billingCalcEngine.js logic exactly.
-
- Three scenarios:
-  1. Normal (no old metal)
-  2. Old Weight ≤ New Weight → Customer pays balance
-  3. Old Weight > New Weight → Shop returns balance to customer
-
- GST Rule: ALWAYS calculated on (totalWeight × rate + totalMaking + hallmark)
-           i.e. the FULL new product value + hallmark, never the net amount.
-═══════════════════════════════════════════════════════════════
-"""
 from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
 
 ZERO = Decimal('0')
@@ -54,12 +38,12 @@ class BillingEngine:
         self.rate_per_g = _safe(rate_10gm) / Decimal(10)
         self.making_per_g = _safe(making_per_gm)
 
-        # Old settlement
         self.old_settlement_mode = extra.get('old_settlement_mode', 'none')
         self.old_weight = _safe(extra.get('old_weight', 0))
         self.old_less_percent = _safe(extra.get('old_less_percent', 0))
         self.old_value_direct = _safe(extra.get('old_value_direct', 0))
         self.old_voucher_rate_used = extra.get('old_voucher_rate_used', 'saved')
+        self.old_voucher_amount = _safe(extra.get('old_voucher_amount', 0))
 
         # Charges
         self.hallmark = _safe(extra.get('hallmark_charges', 0))
@@ -108,7 +92,6 @@ class BillingEngine:
         sgst_amt = _r2(gst_base * self.sgst_rate / Decimal(100))
         total_gst = _r2(cgst_amt + sgst_amt)
 
-        # ── Determine old settlement ──
         effective_old_value = ZERO
         old_mv = ZERO
         old_deduct_amt = ZERO
@@ -122,12 +105,9 @@ class BillingEngine:
         elif self.old_settlement_mode == 'weight' and self.old_weight > 0:
             old_mv = _r2(self.old_weight * self.rate_per_g)
             has_old = True
-
             if self.old_weight <= total_weight:
-                # Old ≤ New: no deduction
                 effective_old_value = old_mv
             else:
-                # Old > New: deduction on excess
                 excess_wt = _r2(self.old_weight - total_weight)
                 excess_value = _r2(excess_wt * self.rate_per_g)
                 old_deduct_amt = _r2(excess_value * self.old_less_percent / Decimal(100))
@@ -137,7 +117,6 @@ class BillingEngine:
             if self.old_voucher_rate_used == 'current' and self.old_weight > 0:
                 old_mv = _r2(self.old_weight * self.rate_per_g)
                 has_old = True
-
                 if self.old_weight <= total_weight:
                     effective_old_value = old_mv
                 else:
@@ -146,31 +125,57 @@ class BillingEngine:
                     old_deduct_amt = _r2(excess_value * self.old_less_percent / Decimal(100))
                     effective_old_value = _r2(excess_value - old_deduct_amt)
             else:
-                val = self.old_value_direct
+                val = self.old_voucher_amount if self.old_voucher_amount > 0 else self.old_value_direct
                 effective_old_value = val
                 old_mv = val
                 has_old = True
 
-        # ── Scenario branching ──
-        is_value_like = self.old_settlement_mode == 'value' or (self.old_settlement_mode == 'voucher' and self.old_voucher_rate_used == 'saved')
-        is_weight_like = self.old_settlement_mode == 'weight' or (self.old_settlement_mode == 'voucher' and self.old_voucher_rate_used == 'current')
+        elif self.old_settlement_mode == 'both':
+            has_old = True
+            if self.old_voucher_amount > 0 or self.old_voucher_rate_used in ('saved', 'current'):
+                if self.old_voucher_rate_used == 'current' and self.old_weight > 0:
+                    old_mv = _r2(self.old_weight * self.rate_per_g)
+                    if self.old_weight <= total_weight:
+                        v_val = old_mv
+                    else:
+                        excess_wt = _r2(self.old_weight - total_weight)
+                        excess_value = _r2(excess_wt * self.rate_per_g)
+                        old_deduct_amt = _r2(excess_value * self.old_less_percent / Decimal(100))
+                        v_val = _r2(excess_value - old_deduct_amt)
+                else:
+                    v_val = self.old_voucher_amount
+                    old_mv = v_val
+                effective_old_value = _r2(v_val + self.old_value_direct)
+            elif self.old_weight > 0:
+                old_mv = _r2(self.old_weight * self.rate_per_g)
+                if self.old_weight <= total_weight:
+                    wt_val = old_mv
+                else:
+                    excess_wt = _r2(self.old_weight - total_weight)
+                    excess_value = _r2(excess_wt * self.rate_per_g)
+                    old_deduct_amt = _r2(excess_value * self.old_less_percent / Decimal(100))
+                    wt_val = _r2(excess_value - old_deduct_amt)
+                effective_old_value = _r2(wt_val + self.old_value_direct)
+            else:
+                effective_old_value = self.old_value_direct
+                old_mv = self.old_value_direct
+
+        is_value_like = self.old_settlement_mode == 'value' or (self.old_settlement_mode == 'voucher' and self.old_voucher_rate_used == 'saved') or (self.old_settlement_mode == 'both' and (self.old_voucher_amount > 0 or self.old_weight <= total_weight))
+        is_weight_like = self.old_settlement_mode == 'weight' or (self.old_settlement_mode == 'voucher' and self.old_voucher_rate_used == 'current') or (self.old_settlement_mode == 'both' and self.old_voucher_amount == 0 and self.old_weight > 0)
 
         if not has_old:
-            # SCENARIO 1: Normal
             subtotal = new_product_value
             net_total = _r2(subtotal + self.hallmark + total_gst)
             pre_round = _r2(net_total + self.other - self.advance - self.discount)
             transaction_type = 'payable'
 
         elif is_value_like:
-            # DIRECT VALUE MODE or VOUCHER SAVED RATE
             subtotal = _r2(new_product_value - effective_old_value)
             net_total = _r2(subtotal + self.hallmark + total_gst)
             pre_round = _r2(net_total + self.other - self.advance - self.discount)
             transaction_type = 'payable' if pre_round >= 0 else 'return'
 
         elif is_weight_like and self.old_weight <= total_weight:
-            # SCENARIO 2: Old ≤ New (customer pays)
             subtotal = _r2(new_product_value - effective_old_value)
             net_total = _r2(subtotal + self.hallmark + total_gst)
             pre_round = _r2(net_total + self.other - self.advance - self.discount)

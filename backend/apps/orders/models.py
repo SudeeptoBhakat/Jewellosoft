@@ -53,6 +53,7 @@ class Order(BaseModel):
         ('weight', 'By Weight'),
         ('value', 'By Direct Value'),
         ('voucher', 'By Purchase Voucher'),
+        ('both', 'Both'),
     ]
     old_settlement_mode = models.CharField(max_length=10, choices=OLD_SETTLEMENT_CHOICES, default='none')
     old_metal_raw_value = models.DecimalField(max_digits=12, decimal_places=2, default=0)
@@ -151,6 +152,20 @@ class OrderItem(BaseModel):
     total = models.DecimalField(max_digits=12, decimal_places=2, default=0)
 
     status = models.CharField(max_length=20, choices=ITEM_STATUS_CHOICES, default="created")
+
+    karigar = models.ForeignKey(
+        "accounts.Karigar",
+        on_delete=models.SET_NULL,
+        null=True, blank=True,
+        related_name="assigned_items"
+    )
+    estimate_date = models.DateField(null=True, blank=True)
+    urgency_note = models.TextField(blank=True)
+    karigar_note_status = models.CharField(
+        max_length=20,
+        choices=[("active", "Active"), ("completed", "Completed")],
+        default="active"
+    )
 
 class OrderImage(BaseModel):
     order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="images")

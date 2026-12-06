@@ -23,19 +23,18 @@ export function AuthProvider({ children }) {
   const syncShop = useCallback(async () => {
     try {
       const res = await api.get('/accounts/shop/current/');
-      setShop(res.data);
-
-      // Sync hallmark_value to localStorage for billing module
-      if (res.data?.hallmark_value) {
-        localStorage.setItem('jewellosoft_hallmark_value', res.data.hallmark_value);
+      if (res.data) {
+        setShop(res.data);
+        localStorage.setItem('jewellosoft_shop_info', JSON.stringify(res.data));
+        if (res.data.hallmark_value) {
+          localStorage.setItem('jewellosoft_hallmark_value', res.data.hallmark_value);
+        }
       }
     } catch (err) {
-      if (err.response?.status === 404) {
-        // No shop yet — user needs onboarding
+      console.warn('[AuthContext] Shop sync failed:', err?.message);
+      if (err.response?.status === 401 || err.response?.status === 404) {
         setShop(null);
-      } else {
-        console.warn('[AuthContext] Shop sync failed:', err?.message);
-        setShop(null);
+        localStorage.removeItem('jewellosoft_shop_info');
       }
     }
   }, []);
@@ -44,17 +43,32 @@ export function AuthProvider({ children }) {
   const checkSession = useCallback(async () => {
     const token = localStorage.getItem('access_token');
     if (!token) {
+      setUser(null);
+      setShop(null);
+      authService.clearAuthStorage();
       setLoading(false);
       return;
     }
 
     try {
       const res = await api.get('/accounts/auth/me/');
-      setUser(res.data.user);
-      await syncShop();
+      if (res.data?.user) {
+        setUser(res.data.user);
+        if (res.data.shop) {
+          setShop(res.data.shop);
+          localStorage.setItem('jewellosoft_shop_info', JSON.stringify(res.data.shop));
+          if (res.data.shop.hallmark_value) {
+            localStorage.setItem('jewellosoft_hallmark_value', res.data.shop.hallmark_value);
+          }
+        } else {
+          await syncShop();
+        }
+      } else {
+        throw new Error('Invalid session response');
+      }
     } catch (err) {
       console.warn('Session expired or invalid:', err?.message);
-      authService.signOut();
+      authService.clearAuthStorage();
       setUser(null);
       setShop(null);
     } finally {
@@ -72,12 +86,15 @@ export function AuthProvider({ children }) {
       setLoading(true);
       const data = await authService.signIn(email, password);
 
-      const userData = data.user || { email, is_offline: data.is_offline };
+      const userData = data.user || { email, is_offline: true };
       setUser(userData);
       setShop(data.shop || null);
 
-      if (data.shop?.hallmark_value) {
-        localStorage.setItem('jewellosoft_hallmark_value', data.shop.hallmark_value);
+      if (data.shop) {
+        localStorage.setItem('jewellosoft_shop_info', JSON.stringify(data.shop));
+        if (data.shop.hallmark_value) {
+          localStorage.setItem('jewellosoft_hallmark_value', data.shop.hallmark_value);
+        }
       }
 
       if (data.warning) {
@@ -104,12 +121,15 @@ export function AuthProvider({ children }) {
         return { needsEmailConfirmation: true };
       }
 
-      const userData = data.user || { email, is_offline: false };
+      const userData = data.user || { email, is_offline: true };
       setUser(userData);
       setShop(data.shop || null);
 
-      if (data.shop?.hallmark_value) {
-        localStorage.setItem('jewellosoft_hallmark_value', data.shop.hallmark_value);
+      if (data.shop) {
+        localStorage.setItem('jewellosoft_shop_info', JSON.stringify(data.shop));
+        if (data.shop.hallmark_value) {
+          localStorage.setItem('jewellosoft_hallmark_value', data.shop.hallmark_value);
+        }
       }
 
       return { needsEmailConfirmation: false };
@@ -121,7 +141,7 @@ export function AuthProvider({ children }) {
   }, []);
 
   const logout = useCallback(async () => {
-    await authService.signOut();
+    authService.clearAuthStorage();
     setUser(null);
     setShop(null);
   }, []);

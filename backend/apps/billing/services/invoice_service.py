@@ -140,7 +140,12 @@ def create_invoice(payload):
 
     old_purchase_voucher_val = None
     old_voucher_rate_used_val = totals.get("old_voucher_rate_used", "saved")
-    if totals.get("old_settlement_mode") == "voucher" or (linked_order and linked_order.old_settlement_mode == "voucher"):
+    has_voucher_settlement = (
+        totals.get("old_settlement_mode") in ("voucher", "both")
+        or bool(payload.get("old_purchase_voucher_id") or totals.get("old_purchase_voucher_id") or payload.get("old_purchase_voucher_no") or totals.get("old_purchase_voucher_no"))
+        or (linked_order and linked_order.old_settlement_mode in ("voucher", "both"))
+    )
+    if has_voucher_settlement:
         from apps.old_purchases.models import OldPurchaseVoucher
         voucher_id = (
             payload.get("old_purchase_voucher_id")
@@ -353,7 +358,12 @@ def create_estimate(payload):
 
     old_purchase_voucher_val = None
     old_voucher_rate_used_val = totals.get("old_voucher_rate_used", "saved")
-    if totals.get("old_settlement_mode") == "voucher" or (linked_order and linked_order.old_settlement_mode == "voucher"):
+    has_voucher_settlement = (
+        totals.get("old_settlement_mode") in ("voucher", "both")
+        or bool(payload.get("old_purchase_voucher_id") or totals.get("old_purchase_voucher_id") or payload.get("old_purchase_voucher_no") or totals.get("old_purchase_voucher_no"))
+        or (linked_order and linked_order.old_settlement_mode in ("voucher", "both"))
+    )
+    if has_voucher_settlement:
         from apps.old_purchases.models import OldPurchaseVoucher
         voucher_id = (
             payload.get("old_purchase_voucher_id")
@@ -458,3 +468,361 @@ def convert_estimate_to_invoice(estimate_id, rate_override=None):
         payment_method=estimate.payment_method
     )
     return invoice
+
+@transaction.atomic
+def update_invoice(invoice_id, payload, shop):
+    invoice = Invoice.objects.select_for_update().get(id=invoice_id, shop=shop)
+    items_data = payload.get("items", [])
+    payment_splits = payload.get("payments", [])
+    totals = payload.get("totals", {})
+    rate_10gm = payload.get("rate_10gm") or 0
+    making_rate_val = Decimal(str(payload.get("making_rate") or 0))
+
+    customer_id = payload.get("customer_id")
+    if customer_id:
+        from apps.customers.models import Customer
+        invoice.customer = Customer.objects.get(id=customer_id, shop=shop)
+
+    order_id = payload.get("order_id")
+    if invoice.order:
+        if order_id and str(order_id) != str(invoice.order.id):
+            raise ValueError(
+                f"Cannot change the order number directly because the entire bill depends on order {invoice.order.order_no}. "
+                "Remove the linked order first if you wish to detach order dependencies."
+            )
+        elif not order_id:
+            old_order = invoice.order
+            invoice.order = None
+            invoice.save(update_fields=['order'])
+            old_order.recalculate_payment_state()
+    elif order_id:
+        from apps.orders.models import Order
+        linked_order = Order.objects.select_for_update().get(id=order_id, shop=shop)
+        try:
+            if hasattr(linked_order, 'final_invoice') and linked_order.final_invoice and linked_order.final_invoice.id != invoice.id:
+                raise ValueError(f"Order {linked_order.order_no} is already billed to {linked_order.final_invoice.invoice_no}.")
+        except Exception:
+            pass
+        invoice.order = linked_order
+
+    from apps.billing.models import CreditNoteUsage
+    old_usages = CreditNoteUsage.objects.select_for_update().filter(applied_to_invoice=invoice)
+    for usage in old_usages:
+        cn = usage.credit_note
+        cn.used_amount = max(Decimal('0'), cn.used_amount - usage.amount_used)
+        if cn.used_amount <= Decimal('0'):
+            cn.status = 'open'
+        elif cn.used_amount < cn.credit_amount:
+            cn.status = 'partial'
+        else:
+            cn.status = 'closed'
+        cn.save(update_fields=['used_amount', 'status'])
+        from apps.payments.models import LedgerEntry
+        LedgerEntry.objects.filter(shop=shop, reference_type='credit_note_usage', reference_id=str(usage.id)).delete()
+        usage.delete()
+
+    invoice.credit_applied = Decimal('0')
+    invoice.save(update_fields=['credit_applied'])
+
+    existing_order_usages = {}
+    if invoice.order:
+        for usage in invoice.order.credit_note_usages.all():
+            usage.applied_to_invoice = invoice
+            usage.save(update_fields=['applied_to_invoice'])
+            existing_order_usages[str(usage.credit_note_id)] = usage.amount_used
+            invoice.credit_applied += usage.amount_used
+        if not existing_order_usages and getattr(invoice.order, 'credit_applied', 0):
+            invoice.credit_applied += invoice.order.credit_applied
+        invoice.save(update_fields=['credit_applied'])
+
+    credit_applications = payload.get("credit_note_applications", []) or totals.get("credit_note_applications", [])
+    if credit_applications:
+        from apps.billing.services.credit_note_service import apply_credit_note
+        for app in credit_applications:
+            cn_id = app.get("credit_note_id") or app.get("id")
+            if not cn_id or str(cn_id).startswith('order-'):
+                continue
+            cn_amt = Decimal(str(app.get("amount", 0)))
+            already_applied = existing_order_usages.get(str(cn_id), Decimal('0'))
+            additional_amt = cn_amt - already_applied
+            if additional_amt > 0:
+                apply_credit_note(
+                    credit_note_id=cn_id,
+                    invoice_id=invoice.id,
+                    amount_to_apply=additional_amt,
+                    note=f"Applied to Invoice {invoice.invoice_no}"
+                )
+    invoice.refresh_from_db()
+
+    from apps.old_purchases.services import release_voucher, apply_voucher
+    from apps.old_purchases.models import OldPurchaseVoucher
+
+    if invoice.old_purchase_voucher:
+        release_voucher(invoice.old_purchase_voucher)
+        invoice.old_purchase_voucher = None
+        invoice.save(update_fields=['old_purchase_voucher'])
+
+    old_purchase_voucher_val = None
+    old_voucher_rate_used_val = totals.get("old_voucher_rate_used", "saved")
+    has_voucher_settlement = (
+        totals.get("old_settlement_mode") in ("voucher", "both")
+        or bool(payload.get("old_purchase_voucher_id") or totals.get("old_purchase_voucher_id") or payload.get("old_purchase_voucher_no") or totals.get("old_purchase_voucher_no"))
+        or (invoice.order and invoice.order.old_settlement_mode in ("voucher", "both"))
+    )
+    if has_voucher_settlement:
+        voucher_id = (
+            payload.get("old_purchase_voucher_id")
+            or totals.get("old_purchase_voucher_id")
+            or payload.get("old_purchase_voucher")
+            or totals.get("old_purchase_voucher")
+        )
+        voucher_no_lookup = payload.get("old_purchase_voucher_no") or totals.get("old_purchase_voucher_no")
+        if voucher_id:
+            old_purchase_voucher_val = OldPurchaseVoucher.objects.get(id=voucher_id, shop=shop)
+        elif voucher_no_lookup:
+            old_purchase_voucher_val = OldPurchaseVoucher.objects.get(voucher_no__iexact=voucher_no_lookup.strip(), shop=shop)
+        elif invoice.order and invoice.order.old_purchase_voucher:
+            old_purchase_voucher_val = invoice.order.old_purchase_voucher
+            old_voucher_rate_used_val = invoice.order.old_voucher_rate_used or old_voucher_rate_used_val
+
+    if old_purchase_voucher_val:
+        apply_voucher(
+            old_purchase_voucher_val,
+            invoice_no=invoice.invoice_no,
+            order_no=invoice.order.order_no if invoice.order else None
+        )
+
+    from .inventory_service import return_inventory, deduct_inventory
+    old_items = invoice.items.all()
+    old_inv_ids = [it.inventory_id for it in old_items if it.inventory_id]
+    if old_inv_ids:
+        return_inventory(old_inv_ids)
+    old_items.delete()
+
+    invoice_ctype = ContentType.objects.get_for_model(Invoice)
+    inventory_ids_to_deduct = []
+    for idx, item in enumerate(items_data):
+        inv_id = item.get("inventory_id") or item.get("inventory")
+        if inv_id:
+            inventory_ids_to_deduct.append(inv_id)
+        BillingItem.objects.create(
+            content_type=invoice_ctype,
+            object_id=invoice.id,
+            inventory_id=inv_id,
+            product_name=item.get("product_name", f"Item {idx}"),
+            metal_type=payload.get("metal_type", "gold"),
+            purity=item.get("purity", "22K"),
+            net_weight=item.get("weight", 0),
+            metal_value=item.get("metalValue", 0),
+            making_charge=item.get("making", 0),
+            total=item.get("total", 0)
+        )
+    if inventory_ids_to_deduct:
+        deduct_inventory(inventory_ids_to_deduct)
+
+    from apps.payments.models import Payment, LedgerEntry, CashBookEntry
+    Payment.objects.filter(invoice=invoice).delete()
+    LedgerEntry.objects.filter(shop=shop, reference_type='invoice', reference_id=str(invoice.id)).delete()
+    CashBookEntry.objects.filter(shop=shop, reference_number=invoice.invoice_no).delete()
+
+    invoice.metal_type = payload.get("metal_type", invoice.metal_type)
+    invoice.metal_rate = rate_10gm
+    invoice.making_rate = making_rate_val
+    invoice.weight_total = totals.get("total_weight", 0)
+    invoice.making_total = totals.get("making_total", 0)
+    invoice.subtotal = totals.get("subtotal", 0)
+    invoice.old_weight = totals.get("old_weight", 0)
+    invoice.old_amount = totals.get("old_amount", 0)
+    invoice.old_value_direct = totals.get("old_value_direct", 0)
+    invoice.old_settlement_mode = totals.get("old_settlement_mode", "none")
+    invoice.old_metal_raw_value = totals.get("old_metal_raw_value", 0)
+    invoice.old_deduct_percent = totals.get("old_deduct_percent", 0)
+    invoice.old_deduct_amount = totals.get("old_deduct_amount", 0)
+    invoice.old_purchase_voucher = old_purchase_voucher_val
+    invoice.old_voucher_rate_used = old_voucher_rate_used_val
+    invoice.advance = totals.get("advance", 0)
+    invoice.discount = totals.get("discount", 0)
+    invoice.hallmark = totals.get("hallmark", 0)
+    invoice.others = totals.get("others", 0)
+    invoice.cgst = totals.get("cgst", 0)
+    invoice.sgst = totals.get("sgst", 0)
+    invoice.igst = totals.get("igst", 0)
+    invoice.round_off = totals.get("round_off", 0)
+    invoice.grand_total = totals.get("grand_total", 0)
+    invoice.transaction_type = totals.get("transaction_type", "payable")
+    invoice.payment_method = payment_splits[0].get("mode") if payment_splits else invoice.payment_method
+    invoice.save()
+
+    if payment_splits:
+        process_payments(invoice, payment_splits)
+    else:
+        net_due = (
+            invoice.grand_total
+            - (invoice.advance or Decimal('0'))
+            - (getattr(invoice, 'credit_applied', Decimal('0')) or Decimal('0'))
+        )
+        invoice.is_paid = (net_due <= Decimal('0.01'))
+        invoice.save(update_fields=['is_paid'])
+
+    total_paid_now = sum(
+        Decimal(str(p.get("amount", 0)))
+        for p in payment_splits
+        if Decimal(str(p.get("amount", 0))) > 0
+    )
+    if total_paid_now > 0:
+        if invoice.customer:
+            LedgerEntry.objects.create(
+                shop=shop,
+                customer=invoice.customer,
+                entry_type='credit',
+                amount=total_paid_now,
+                description=f"Invoice payment received: {invoice.invoice_no}",
+                reference_type='invoice',
+                reference_id=str(invoice.id)
+            )
+        for p in payment_splits:
+            split_amt = Decimal(str(p.get("amount", 0)))
+            if split_amt > 0:
+                CashBookEntry.objects.create(
+                    shop=shop,
+                    entry_type='in',
+                    amount=split_amt,
+                    payment_mode=p.get("mode", "cash"),
+                    reference_number=invoice.invoice_no,
+                    notes=f"Invoice {invoice.invoice_no} payment"
+                )
+
+    if invoice.order:
+        invoice.order.recalculate_payment_state()
+
+    return invoice
+
+@transaction.atomic
+def update_estimate(estimate_id, payload, shop):
+    estimate = Estimate.objects.select_for_update().get(id=estimate_id, shop=shop)
+    items_data = payload.get("items", [])
+    totals = payload.get("totals", {})
+    rate_10gm = payload.get("rate_10gm") or 0
+    making_rate_val = Decimal(str(payload.get("making_rate") or 0))
+
+    customer_id = payload.get("customer_id")
+    if customer_id:
+        from apps.customers.models import Customer
+        estimate.customer = Customer.objects.get(id=customer_id, shop=shop)
+
+    order_id = payload.get("order_id")
+    if estimate.order:
+        if order_id and str(order_id) != str(estimate.order.id):
+            raise ValueError(
+                f"Cannot change the order number directly because the estimate depends on order {estimate.order.order_no}. "
+                "Remove the linked order first if you wish to detach order dependencies."
+            )
+        elif not order_id:
+            old_order = estimate.order
+            estimate.order = None
+            estimate.save(update_fields=['order'])
+            old_order.recalculate_payment_state()
+    elif order_id:
+        from apps.orders.models import Order
+        estimate.order = Order.objects.select_for_update().get(id=order_id, shop=shop)
+
+    from apps.billing.models import CreditNoteUsage
+    old_usages = CreditNoteUsage.objects.select_for_update().filter(applied_to_estimate=estimate)
+    for usage in old_usages:
+        cn = usage.credit_note
+        cn.used_amount = max(Decimal('0'), cn.used_amount - usage.amount_used)
+        if cn.used_amount <= Decimal('0'):
+            cn.status = 'open'
+        elif cn.used_amount < cn.credit_amount:
+            cn.status = 'partial'
+        else:
+            cn.status = 'closed'
+        cn.save(update_fields=['used_amount', 'status'])
+        from apps.payments.models import LedgerEntry
+        LedgerEntry.objects.filter(shop=shop, reference_type='credit_note_usage', reference_id=str(usage.id)).delete()
+        usage.delete()
+
+    from apps.old_purchases.services import release_voucher, apply_voucher
+    from apps.old_purchases.models import OldPurchaseVoucher
+
+    if estimate.old_purchase_voucher:
+        release_voucher(estimate.old_purchase_voucher)
+        estimate.old_purchase_voucher = None
+        estimate.save(update_fields=['old_purchase_voucher'])
+
+    old_purchase_voucher_val = None
+    old_voucher_rate_used_val = totals.get("old_voucher_rate_used", "saved")
+    has_voucher_settlement = (
+        totals.get("old_settlement_mode") in ("voucher", "both")
+        or bool(payload.get("old_purchase_voucher_id") or totals.get("old_purchase_voucher_id") or payload.get("old_purchase_voucher_no") or totals.get("old_purchase_voucher_no"))
+        or (estimate.order and estimate.order.old_settlement_mode in ("voucher", "both"))
+    )
+    if has_voucher_settlement:
+        voucher_id = (
+            payload.get("old_purchase_voucher_id")
+            or totals.get("old_purchase_voucher_id")
+            or payload.get("old_purchase_voucher")
+            or totals.get("old_purchase_voucher")
+        )
+        voucher_no_lookup = payload.get("old_purchase_voucher_no") or totals.get("old_purchase_voucher_no")
+        if voucher_id:
+            old_purchase_voucher_val = OldPurchaseVoucher.objects.get(id=voucher_id, shop=shop)
+        elif voucher_no_lookup:
+            old_purchase_voucher_val = OldPurchaseVoucher.objects.get(voucher_no__iexact=voucher_no_lookup.strip(), shop=shop)
+        elif estimate.order and estimate.order.old_purchase_voucher:
+            old_purchase_voucher_val = estimate.order.old_purchase_voucher
+            old_voucher_rate_used_val = estimate.order.old_voucher_rate_used or old_voucher_rate_used_val
+
+    if old_purchase_voucher_val:
+        apply_voucher(
+            old_purchase_voucher_val,
+            estimate_no=estimate.estimate_no,
+            order_no=estimate.order.order_no if estimate.order else None
+        )
+
+    estimate.items.all().delete()
+    estimate_ctype = ContentType.objects.get_for_model(Estimate)
+    for idx, item in enumerate(items_data):
+        inv_id = item.get("inventory_id") or item.get("inventory")
+        BillingItem.objects.create(
+            content_type=estimate_ctype,
+            object_id=estimate.id,
+            inventory_id=inv_id,
+            product_name=item.get("product_name", f"Item {idx}"),
+            metal_type=payload.get("metal_type", "gold"),
+            purity=item.get("purity", "22K"),
+            net_weight=item.get("weight", 0),
+            metal_value=item.get("metalValue", 0),
+            making_charge=item.get("making", 0),
+            total=item.get("total", 0)
+        )
+
+    estimate.metal_type = payload.get("metal_type", estimate.metal_type)
+    estimate.metal_rate = rate_10gm
+    estimate.making_rate = making_rate_val
+    estimate.weight_total = totals.get("total_weight", 0)
+    estimate.making_total = totals.get("making_total", 0)
+    estimate.subtotal = totals.get("subtotal", 0)
+    estimate.old_weight = totals.get("old_weight", 0)
+    estimate.old_amount = totals.get("old_amount", 0)
+    estimate.old_value_direct = totals.get("old_value_direct", 0)
+    estimate.old_settlement_mode = totals.get("old_settlement_mode", "none")
+    estimate.old_metal_raw_value = totals.get("old_metal_raw_value", 0)
+    estimate.old_deduct_percent = totals.get("old_deduct_percent", 0)
+    estimate.old_deduct_amount = totals.get("old_deduct_amount", 0)
+    estimate.old_purchase_voucher = old_purchase_voucher_val
+    estimate.old_voucher_rate_used = old_voucher_rate_used_val
+    estimate.advance = totals.get("advance", 0)
+    estimate.discount = totals.get("discount", 0)
+    estimate.hallmark = totals.get("hallmark", 0)
+    estimate.others = totals.get("others", 0)
+    estimate.round_off = totals.get("round_off", 0)
+    estimate.grand_total = totals.get("grand_total", 0)
+    estimate.transaction_type = totals.get("transaction_type", "payable")
+    estimate.save()
+
+    if estimate.order:
+        estimate.order.recalculate_payment_state()
+
+    return estimate
+

@@ -74,6 +74,7 @@ frontend/yarn-debug.log*
 frontend/yarn-error.log*
 component_styles.css.tmp
 frontend/src/assets/media/PDF templates
+frontend/src/features/pdfs/templates/StandardTemplate copy.jsx
 
 # Desktop / Electron
 desktop/node_modules/
@@ -103,3 +104,11 @@ backend/license.key
 
 JewelloSoft_Testing_Guide.md
 supabase
+
+# Website (Node / Vite)
+website/**/node_modules/
+website/**/dist/
+website/**/build/
+website/**/.env
+website/**/.env.*
+!website/**/.env.example

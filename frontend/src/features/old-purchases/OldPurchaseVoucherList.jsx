@@ -97,17 +97,24 @@ export default function OldPurchaseVoucherList({ isActive = true }) {
   };
 
   const handlePrint = (voucher) => {
+    let activeShop = shop;
+    if (!activeShop?.name) {
+      try {
+        const cached = localStorage.getItem('jewellosoft_shop_info');
+        if (cached) activeShop = JSON.parse(cached);
+      } catch {}
+    }
     const docData = {
       isVoucher: true,
-      template: shop?.pdf_template || 'classic',
+      template: activeShop?.pdf_template || 'classic',
       shop: {
-        name: shop?.name || 'My Jewellery Shop',
-        address: shop?.address || '',
-        phone: shop?.phone || '',
-        email: shop?.email || '',
-        gst_number: shop?.gst_number || '',
-        pan_number: shop?.pan_number || '',
-        watermark_logo_url: shop?.watermark_logo || null,
+        name: activeShop?.name || 'My Jewellery Shop',
+        address: activeShop?.address || '',
+        phone: activeShop?.phone || '',
+        email: activeShop?.email || '',
+        gst_number: activeShop?.gst_number || '',
+        pan_number: activeShop?.pan_number || '',
+        watermark_logo_url: activeShop?.watermark_logo || null,
       },
       customer: {
         name: voucher.customer_detail?.name || 'Walk-in Customer',
@@ -225,12 +232,12 @@ export default function OldPurchaseVoucherList({ isActive = true }) {
             <thead>
               <tr>
                 <th>Voucher #</th>
-                <th>Date</th>
+                <th className="col-hide-md">Date</th>
                 <th>Customer</th>
-                <th>Metal Type</th>
-                <th>Purity</th>
+                <th className="col-hide-md">Metal Type</th>
+                <th className="col-hide-lg">Purity</th>
                 <th>Net Weight</th>
-                <th>Rate / 10g</th>
+                <th className="col-hide-lg">Rate / 10g</th>
                 <th>Amount</th>
                 <th>Status</th>
                 <th style={{ textAlign: 'right' }}>Actions</th>
@@ -240,12 +247,12 @@ export default function OldPurchaseVoucherList({ isActive = true }) {
               {vouchers.map(v => (
                 <tr key={v.id}>
                   <td style={{ fontWeight: 600 }}>{v.voucher_no}</td>
-                  <td>{v.date}</td>
+                  <td className="col-hide-md">{v.date}</td>
                   <td>{v.customer_detail?.name || 'Walk-in'}</td>
-                  <td style={{ textTransform: 'capitalize' }}>{v.metal_type}</td>
-                  <td>{v.purity || '—'}</td>
+                  <td className="col-hide-md" style={{ textTransform: 'capitalize' }}>{v.metal_type}</td>
+                  <td className="col-hide-lg">{v.purity || '—'}</td>
                   <td>{Number(v.net_weight || 0).toFixed(3)}g</td>
-                  <td>{fmt(v.rate_per_10gm)}</td>
+                  <td className="col-hide-lg">{fmt(v.rate_per_10gm)}</td>
                   <td style={{ fontWeight: 600, color: 'var(--color-accent)' }}>{fmt(v.amount)}</td>
                   <td>{statusBadge(v.status)}</td>
                   <td style={{ textAlign: 'right' }}>

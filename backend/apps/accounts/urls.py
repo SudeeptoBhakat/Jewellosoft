@@ -1,13 +1,19 @@
-from django.urls import path
+from django.urls import path, include
+from rest_framework.routers import DefaultRouter
 from .views import (
     ShopCurrentView, AuthMeView, LicenseStatusView, LicenseActivateView,
     OfflineLoginView, WatermarkUploadView, ResetDataView, ResetNumberingView,
-    NumberingSettingsView, LoginView, RegisterView, VerifyAdminPasswordView
+    NumberingSettingsView, LoginView, RegisterView, VerifyAdminPasswordView,
+    CustomTokenRefreshView, KarigarViewSet
 )
+
+router = DefaultRouter()
+router.register(r'karigars', KarigarViewSet, basename='karigar')
 
 urlpatterns = [
     path('auth/login/', LoginView.as_view(), name='auth_login'),
     path('auth/register/', RegisterView.as_view(), name='auth_register'),
+    path('auth/token/refresh/', CustomTokenRefreshView.as_view(), name='auth_token_refresh'),
     path('auth/verify-password/', VerifyAdminPasswordView.as_view(), name='auth_verify_password'),
     path('shop/current/', ShopCurrentView.as_view(), name='shop_current'),
     path('shop/watermark/', WatermarkUploadView.as_view(), name='shop_watermark'),
@@ -18,6 +24,7 @@ urlpatterns = [
     path('license/status/', LicenseStatusView.as_view(), name='license_status'),
     path('auth/activate/', LicenseActivateView.as_view(), name='license_activate'),
     path('auth/offline-login/', OfflineLoginView.as_view(), name='offline_login'),
+    path('', include(router.urls)),
 ]
 
 

@@ -631,11 +631,11 @@ export default function Inventory({ isActive = true }) {
               <th style={{ width: '4%' }}></th>
               <th>Barcode</th>
               <th>Product Name</th>
-              <th>Metal</th>
-              <th>Purity</th>
-              <th>HUID</th>
+              <th className="col-hide-sm">Metal</th>
+              <th className="col-hide-md">Purity</th>
+              <th className="col-hide-md">HUID</th>
               <th>Net Weight</th>
-              <th>Location</th>
+              <th className="col-hide-lg">Location</th>
               <th>Status</th>
               <th style={{ textAlign: 'center' }}>Actions</th>
             </tr>
@@ -664,7 +664,6 @@ export default function Inventory({ isActive = true }) {
               const isOut = !product.inStock;
               return (
                 <tr key={product.id} style={{ opacity: isOut ? 0.4 : 1, transition: 'opacity 0.2s ease', position: 'relative' }}>
-                  {/* Image Thumbnail */}
                   <td>
                     <div style={{
                       width: 36, height: 36, borderRadius: 'var(--radius-sm)',
@@ -682,15 +681,15 @@ export default function Inventory({ isActive = true }) {
                   </td>
                   <td style={{ fontFamily: 'monospace', fontSize: 'var(--text-sm)', letterSpacing: '0.03em', color: 'var(--text-secondary)' }}>{product.barcode}</td>
                   <td style={{ fontWeight: 600 }}>{product.name}</td>
-                  <td>
+                  <td className="col-hide-sm">
                     <span className={`badge badge--${product.metal_type === 'gold' ? 'warning' : product.metal_type === 'silver' ? 'info' : 'primary'}`} style={{ fontSize: '0.6rem', textTransform: 'capitalize' }}>
                       {product.metal_type}
                     </span>
                   </td>
-                  <td style={{ fontWeight: 500, fontSize: 'var(--text-sm)' }}>{product.purity}</td>
-                  <td style={{ fontFamily: 'monospace', fontSize: 'var(--text-sm)', color: product.huid ? 'var(--text-secondary)' : 'var(--text-muted)' }}>{product.huid || '—'}</td>
+                  <td className="col-hide-md" style={{ fontWeight: 500, fontSize: 'var(--text-sm)' }}>{product.purity}</td>
+                  <td className="col-hide-md" style={{ fontFamily: 'monospace', fontSize: 'var(--text-sm)', color: product.huid ? 'var(--text-secondary)' : 'var(--text-muted)' }}>{product.huid || '—'}</td>
                   <td style={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{Number(product.net_weight).toFixed(3)}g</td>
-                  <td style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
+                  <td className="col-hide-lg" style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
                     <i className="fa-solid fa-location-dot" style={{ marginRight: 4, opacity: 0.5 }}></i>
                     {product.location || '—'}
                   </td>

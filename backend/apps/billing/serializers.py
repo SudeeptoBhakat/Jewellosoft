@@ -18,6 +18,7 @@ class InvoiceSerializer(serializers.ModelSerializer):
     advance_payments = serializers.SerializerMethodField()
     
     old_purchase_voucher_no = serializers.SerializerMethodField()
+    old_purchase_voucher_date = serializers.SerializerMethodField()
     credit_note_usages = serializers.SerializerMethodField()
     
     class Meta:
@@ -28,11 +29,28 @@ class InvoiceSerializer(serializers.ModelSerializer):
     def get_old_purchase_voucher_no(self, obj):
         return obj.old_purchase_voucher.voucher_no if obj.old_purchase_voucher else None
 
+    def get_old_purchase_voucher_date(self, obj):
+        if obj.old_purchase_voucher and obj.old_purchase_voucher.date:
+            return obj.old_purchase_voucher.date.isoformat()
+        return None
+
     def get_advance_payments(self, obj):
         try:
+            advances = []
             if obj.order:
-                return [
-                    {
+                if obj.order.advance and obj.order.advance > 0:
+                    advances.append({
+                        "id": f"booking-{obj.order.id}",
+                        "amount": str(obj.order.advance),
+                        "payment_mode": obj.order.payment_method or "cash",
+                        "receipt_no": f"Order #{obj.order.order_no} (Booking)",
+                        "payment_date": obj.order.created_at.isoformat() if obj.order.created_at else None,
+                        "status": "active",
+                        "is_refund": False,
+                        "notes": "Order booking advance",
+                    })
+                for ap in obj.order.advance_payments.filter(status='active'):
+                    advances.append({
                         "id": ap.id,
                         "amount": str(ap.amount),
                         "payment_mode": ap.payment_mode,
@@ -41,9 +59,8 @@ class InvoiceSerializer(serializers.ModelSerializer):
                         "status": ap.status,
                         "is_refund": ap.is_refund,
                         "notes": ap.notes,
-                    }
-                    for ap in obj.order.advance_payments.filter(status='active')
-                ]
+                    })
+                return advances
         except Exception:
             pass
         return []
@@ -78,6 +95,7 @@ class EstimateSerializer(serializers.ModelSerializer):
     advance_payments = serializers.SerializerMethodField()
 
     old_purchase_voucher_no = serializers.SerializerMethodField()
+    old_purchase_voucher_date = serializers.SerializerMethodField()
     credit_note_usages = serializers.SerializerMethodField()
 
     class Meta:
@@ -87,6 +105,11 @@ class EstimateSerializer(serializers.ModelSerializer):
 
     def get_old_purchase_voucher_no(self, obj):
         return obj.old_purchase_voucher.voucher_no if obj.old_purchase_voucher else None
+
+    def get_old_purchase_voucher_date(self, obj):
+        if obj.old_purchase_voucher and obj.old_purchase_voucher.date:
+            return obj.old_purchase_voucher.date.isoformat()
+        return None
 
     def get_credit_note_usages(self, obj):
         try:
@@ -106,9 +129,21 @@ class EstimateSerializer(serializers.ModelSerializer):
 
     def get_advance_payments(self, obj):
         try:
+            advances = []
             if obj.order:
-                return [
-                    {
+                if obj.order.advance and obj.order.advance > 0:
+                    advances.append({
+                        "id": f"booking-{obj.order.id}",
+                        "amount": str(obj.order.advance),
+                        "payment_mode": obj.order.payment_method or "cash",
+                        "receipt_no": f"Order #{obj.order.order_no} (Booking)",
+                        "payment_date": obj.order.created_at.isoformat() if obj.order.created_at else None,
+                        "status": "active",
+                        "is_refund": False,
+                        "notes": "Order booking advance",
+                    })
+                for ap in obj.order.advance_payments.filter(status='active'):
+                    advances.append({
                         "id": ap.id,
                         "amount": str(ap.amount),
                         "payment_mode": ap.payment_mode,
@@ -117,9 +152,8 @@ class EstimateSerializer(serializers.ModelSerializer):
                         "status": ap.status,
                         "is_refund": ap.is_refund,
                         "notes": ap.notes,
-                    }
-                    for ap in obj.order.advance_payments.filter(status='active')
-                ]
+                    })
+                return advances
         except Exception:
             pass
         return []

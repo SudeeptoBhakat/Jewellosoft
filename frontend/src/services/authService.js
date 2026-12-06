@@ -12,6 +12,14 @@ function releaseLock(key) {
   _locks[key] = false;
 }
 
+export function clearAuthStorage() {
+  localStorage.removeItem('access_token');
+  localStorage.removeItem('refresh_token');
+  localStorage.removeItem('jewellosoft_shop_info');
+  localStorage.removeItem('jewellosoft_hallmark_value');
+  localStorage.removeItem('jewellosoft_product_suggestions');
+}
+
 export async function signUp(email, password, metadata = {}) {
   if (!acquireLock('signup')) throw new Error('Registration already in progress.');
 
@@ -32,14 +40,23 @@ export async function signUp(email, password, metadata = {}) {
       ...metadata,
     };
 
+    // Purge old local cache before creating new account
+    clearAuthStorage();
+
     const res = await api.post('/accounts/auth/register/', payload);
     const data = res.data;
-    // console.log("Data ", data);
+
     if (data.access_token) {
       localStorage.setItem('access_token', data.access_token);
     }
     if (data.refresh_token) {
       localStorage.setItem('refresh_token', data.refresh_token);
+    }
+    if (data.shop) {
+      localStorage.setItem('jewellosoft_shop_info', JSON.stringify(data.shop));
+      if (data.shop.hallmark_value) {
+        localStorage.setItem('jewellosoft_hallmark_value', data.shop.hallmark_value);
+      }
     }
 
     return data;
@@ -55,6 +72,9 @@ export async function signIn(email, password) {
   if (!acquireLock('signin')) throw new Error('Login already in progress.');
 
   try {
+    // Purge any stale session data before logging in
+    clearAuthStorage();
+
     const res = await api.post('/accounts/auth/login/', { email, password });
     const data = res.data;
 
@@ -64,9 +84,16 @@ export async function signIn(email, password) {
     if (data.refresh_token) {
       localStorage.setItem('refresh_token', data.refresh_token);
     }
+    if (data.shop) {
+      localStorage.setItem('jewellosoft_shop_info', JSON.stringify(data.shop));
+      if (data.shop.hallmark_value) {
+        localStorage.setItem('jewellosoft_hallmark_value', data.shop.hallmark_value);
+      }
+    }
 
     return data;
   } catch (err) {
+    clearAuthStorage();
     const detail = err.response?.data?.detail || err.message || 'Login failed. Please check your credentials.';
     throw new Error(detail);
   } finally {
@@ -75,8 +102,33 @@ export async function signIn(email, password) {
 }
 
 export async function signOut() {
-  localStorage.removeItem('access_token');
-  localStorage.removeItem('refresh_token');
+  clearAuthStorage();
+}
+
+export async function refreshToken() {
+  const refresh = localStorage.getItem('refresh_token');
+  if (!refresh) {
+    clearAuthStorage();
+    throw new Error('No refresh token available');
+  }
+
+  try {
+    const res = await api.post('/accounts/auth/token/refresh/', { refresh });
+    const data = res.data;
+    const newAccess = data.access_token || data.access;
+    const newRefresh = data.refresh_token || data.refresh;
+
+    if (newAccess) {
+      localStorage.setItem('access_token', newAccess);
+    }
+    if (newRefresh) {
+      localStorage.setItem('refresh_token', newRefresh);
+    }
+    return { access_token: newAccess, refresh_token: newRefresh };
+  } catch (err) {
+    clearAuthStorage();
+    throw err;
+  }
 }
 
 export async function resendConfirmation(email) {

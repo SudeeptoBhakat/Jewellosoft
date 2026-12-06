@@ -619,12 +619,12 @@ export default function DueRecords({ isActive = true }) {
             <tr>
               <th>Customer</th>
               <th>Due Amount</th>
-              <th>Paid Amount</th>
+              <th className="col-hide-md">Paid Amount</th>
               <th>Remaining</th>
-              <th>Linked Bill</th>
+              <th className="col-hide-md">Linked Bill</th>
               <th>Status</th>
-              <th>Due Date</th>
-              <th>Created</th>
+              <th className="col-hide-lg">Due Date</th>
+              <th className="col-hide-sm">Created</th>
               <th style={{ textAlign: 'center' }}>Actions</th>
             </tr>
           </thead>
@@ -656,11 +656,11 @@ export default function DueRecords({ isActive = true }) {
                     <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>{d.customer_phone || '—'}</div>
                   </td>
                   <td style={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{fmt(d.due_amount)}</td>
-                  <td style={{ fontVariantNumeric: 'tabular-nums', color: '#16a34a' }}>{fmt(d.paid_amount)}</td>
+                  <td className="col-hide-md" style={{ fontVariantNumeric: 'tabular-nums', color: '#16a34a' }}>{fmt(d.paid_amount)}</td>
                   <td style={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums', color: d.remaining_amount > 0 ? '#dc2626' : '#16a34a' }}>
                     {fmt(d.remaining_amount)}
                   </td>
-                  <td>
+                  <td className="col-hide-md">
                     {d.bill_number ? (
                       <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                         <span className={`badge badge--${d.bill_type === 'invoice' ? 'primary' : 'info'}`}>
@@ -692,10 +692,10 @@ export default function DueRecords({ isActive = true }) {
                     )}
                   </td>
                   <td>{statusBadge(d.status)}</td>
-                  <td style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
+                  <td className="col-hide-lg" style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
                     {d.due_date ? new Date(d.due_date).toLocaleDateString('en-IN') : '—'}
                   </td>
-                  <td style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
+                  <td className="col-hide-sm" style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
                     {new Date(d.created_at).toLocaleDateString('en-IN')}
                   </td>
                   <td style={{ textAlign: 'center' }}>

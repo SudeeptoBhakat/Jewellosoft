@@ -32,6 +32,7 @@ class BaseBilling(BaseModel):
         ('weight', 'By Weight'),
         ('value', 'By Direct Value'),
         ('voucher', 'By Purchase Voucher'),
+        ('both', 'Both'),
     ]
     old_settlement_mode = models.CharField(max_length=10, choices=OLD_SETTLEMENT_CHOICES, default='none')
     old_metal_raw_value = models.DecimalField(max_digits=12, decimal_places=2, default=0)

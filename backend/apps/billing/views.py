@@ -6,26 +6,7 @@ import logging
 from .models import Invoice, Estimate, CreditNote
 from .serializers import InvoiceSerializer, EstimateSerializer
 from .serializers_credit import CreditNoteSerializer, CreditNoteWriteSerializer, ApplyCreditNoteSerializer
-from .services.invoice_service import create_invoice, convert_estimate_to_invoice, create_estimate
-from .services.credit_note_service import create_credit_note, apply_credit_note, get_customer_credit_balance, get_customer_open_credit_notes
-
-logger = logging.getLogger("jewellosoft")
-
-class InvoiceViewSet(viewsets.ModelViewSet):
-    serializer_class = InvoiceSerializer
-    
-    filterset_fields = ['shop', 'customer']
-    search_fields = ['invoice_no', 'customer__name', 'customer__phone']
-
-from rest_framework import viewsets, status
-from rest_framework.response import Response
-from rest_framework.decorators import action
-import logging
-
-from .models import Invoice, Estimate, CreditNote
-from .serializers import InvoiceSerializer, EstimateSerializer
-from .serializers_credit import CreditNoteSerializer, CreditNoteWriteSerializer, ApplyCreditNoteSerializer
-from .services.invoice_service import create_invoice, convert_estimate_to_invoice, create_estimate
+from .services.invoice_service import create_invoice, convert_estimate_to_invoice, create_estimate, update_invoice, update_estimate
 from .services.credit_note_service import create_credit_note, apply_credit_note, get_customer_credit_balance, get_customer_open_credit_notes
 
 logger = logging.getLogger("jewellosoft")
@@ -58,11 +39,32 @@ class InvoiceViewSet(viewsets.ModelViewSet):
             logger.error("Error creating invoice: %s", str(e), exc_info=True)
             return Response({"detail": "An error occurred while creating the invoice."}, status=status.HTTP_400_BAD_REQUEST)
 
+    def update(self, request, *args, **kwargs):
+        try:
+            if not request.shop:
+                return Response({"detail": "Shop not configured for this user."}, status=status.HTTP_400_BAD_REQUEST)
+            instance = self.get_object()
+            payload = request.data.copy()
+            payload["shop_id"] = request.shop.id
+            invoice_obj = update_invoice(instance.id, payload, request.shop)
+            serializer = self.get_serializer(invoice_obj)
+            return Response(serializer.data, status=status.HTTP_200_OK)
+        except ValueError as e:
+            logger.warning("Invoice update rejected: %s", str(e))
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            logger.error("Error updating invoice: %s", str(e), exc_info=True)
+            return Response({"detail": "An error occurred while updating the invoice."}, status=status.HTTP_400_BAD_REQUEST)
+
+    def partial_update(self, request, *args, **kwargs):
+        return self.update(request, *args, **kwargs)
+
     def perform_destroy(self, instance):
         if instance.old_purchase_voucher:
             from apps.old_purchases.services import release_voucher
             release_voucher(instance.old_purchase_voucher)
         instance.delete()
+
 
 class EstimateViewSet(viewsets.ModelViewSet):
     serializer_class = EstimateSerializer
@@ -89,6 +91,26 @@ class EstimateViewSet(viewsets.ModelViewSet):
         except Exception as e:
             logger.error("Error creating estimate: %s", str(e), exc_info=True)
             return Response({"detail": "An error occurred while creating the estimate."}, status=status.HTTP_400_BAD_REQUEST)
+
+    def update(self, request, *args, **kwargs):
+        try:
+            if not request.shop:
+                return Response({"detail": "Shop not configured for this user."}, status=status.HTTP_400_BAD_REQUEST)
+            instance = self.get_object()
+            payload = request.data.copy()
+            payload["shop_id"] = request.shop.id
+            estimate_obj = update_estimate(instance.id, payload, request.shop)
+            serializer = self.get_serializer(estimate_obj)
+            return Response(serializer.data, status=status.HTTP_200_OK)
+        except ValueError as e:
+            logger.warning("Estimate update rejected: %s", str(e))
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            logger.error("Error updating estimate: %s", str(e), exc_info=True)
+            return Response({"detail": "An error occurred while updating the estimate."}, status=status.HTTP_400_BAD_REQUEST)
+
+    def partial_update(self, request, *args, **kwargs):
+        return self.update(request, *args, **kwargs)
 
     def perform_destroy(self, instance):
         if instance.old_purchase_voucher:

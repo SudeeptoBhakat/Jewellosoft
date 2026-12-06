@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api, { extractList } from '../../lib/axios';
 import PrintPreviewModal from '../pdfs/PrintPreviewModal';
@@ -103,15 +103,16 @@ function OrderSetupModal({ onStart, onClose }) {
 /* ═══════════════════════════════════════════
    WORKER AUTO-SUGGESTION INPUT
    ═══════════════════════════════════════════ */
-function WorkerInput({ value, onChange }) {
+function WorkerInput({ value, onChange, karigars = [] }) {
   const [focused, setFocused] = useState(false);
-  const [allWorkers, setAllWorkers] = useState(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem('jewellosoft_workers') || '[]');
-      return [...new Set([...defaultWorkers, ...saved])];
-    } catch { return [...defaultWorkers]; }
-  });
   const wrapRef = useRef(null);
+
+  const allWorkers = useMemo(() => {
+    if (karigars.length > 0) {
+      return karigars.map(k => k.name + (k.specialty ? ` — ${k.specialty}` : ''));
+    }
+    return defaultWorkers;
+  }, [karigars]);
 
   const suggestions = useMemo(() => {
     if (!focused) return [];
@@ -120,23 +121,14 @@ function WorkerInput({ value, onChange }) {
   }, [value, focused, allWorkers]);
 
   const selectWorker = (w) => { onChange(w); setFocused(false); };
-
   const handleBlur = () => setTimeout(() => setFocused(false), 200);
-
-  const handleKeyDown = (e) => {
-    if (e.key === 'Enter' && value.trim() && !allWorkers.includes(value.trim())) {
-      const updated = [...allWorkers, value.trim()];
-      setAllWorkers(updated);
-      try { localStorage.setItem('jewellosoft_workers', JSON.stringify(updated.filter(w => !defaultWorkers.includes(w)))); } catch { }
-    }
-  };
 
   return (
     <div className="search-ac" ref={wrapRef}>
       <input
         className="form-input" type="text" placeholder="Type or select worker..."
         value={value} onChange={e => onChange(e.target.value)}
-        onFocus={() => setFocused(true)} onBlur={handleBlur} onKeyDown={handleKeyDown}
+        onFocus={() => setFocused(true)} onBlur={handleBlur}
       />
       {focused && suggestions.length > 0 && (
         <div className="search-ac__dropdown">
@@ -157,18 +149,31 @@ function WorkerInput({ value, onChange }) {
 export default function Orders({ tabId, isActive }) {
   const navigate = useNavigate();
   const { shop } = useAuth();
-  const { closeTab, closeTabAndSwitch } = useTabs();
+  const { closeTab, closeTabAndSwitch, tabs } = useTabs();
   const searchRef = useRef(null);
   const searchWrapRef = useRef(null);
   const fileInputRef = useRef(null);
   const custWrapRef = useRef(null);
+
+  const currentTab = tabs?.find(t => t.id === tabId);
+  const searchParams = useMemo(() => {
+    if (currentTab?.path && currentTab.path.includes('?')) {
+      return new URLSearchParams(currentTab.path.split('?')[1]);
+    }
+    return new URLSearchParams(window.location.search);
+  }, [currentTab?.path]);
+
+  const isEdit = searchParams.get('edit') === 'true' || Boolean(tabId && tabId.startsWith('edit-order-'));
+  const editOrderId = searchParams.get('order_id') || (tabId && tabId.startsWith('edit-order-') ? tabId.replace('edit-order-', '') : null);
 
   /* ─── Customer Warning Modal State ─── */
   const [showCustWarning, setShowCustWarning] = useState(false);
   const [pendingAction, setPendingAction] = useState(null); // 'save' | 'print'
 
   /* ─── Modal ─── */
-  const [showModal, setShowModal] = useState(true);
+  const [showModal, setShowModal] = useState(!isEdit);
+  const [loadingOrder, setLoadingOrder] = useState(isEdit);
+  const [finalInvoiceNo, setFinalInvoiceNo] = useState(null);
   const [metalType, setMetalType] = useState('');
   const [orderType, setOrderType] = useState('');
   const [isIgst, setIsIgst] = useState(false);
@@ -180,6 +185,16 @@ export default function Orders({ tabId, isActive }) {
   const [priority, setPriority] = useState('Normal');
   const [orderStatus, setOrderStatus] = useState('Pending');
   const [assignedWorker, setAssignedWorker] = useState('');
+  const [karigarList, setKarigarList] = useState([]);
+
+  useEffect(() => {
+    api.get('/accounts/karigars/')
+      .then(res => {
+        const list = extractList(res.data);
+        setKarigarList(list.filter(k => k.is_active));
+      })
+      .catch(() => {});
+  }, []);
 
   /* ─── Customer ─── */
   const [customerId, setCustomerId] = useState(null);
@@ -251,8 +266,9 @@ export default function Orders({ tabId, isActive }) {
   const [designNotes, setDesignNotes] = useState('');
   const [designImages, setDesignImages] = useState([]);
 
-  /* ─── Old Exchange ─── */
-  const [oldSettlementMode, setOldSettlementMode] = useState('none');
+  const [useOldWeight, setUseOldWeight] = useState(false);
+  const [useOldDirect, setUseOldDirect] = useState(false);
+  const [useOldVoucher, setUseOldVoucher] = useState(false);
   const [oldWeight, setOldWeight] = useState('');
   const [oldDeductPct, setOldDeductPct] = useState('10');
   const [oldValueDirect, setOldValueDirect] = useState('');
@@ -260,7 +276,21 @@ export default function Orders({ tabId, isActive }) {
   const [oldVoucherLoading, setOldVoucherLoading] = useState(false);
   const [oldVoucherError, setOldVoucherError] = useState(null);
   const [oldVoucherData, setOldVoucherData] = useState(null);
-  const [oldVoucherRateMode, setOldVoucherRateMode] = useState('saved'); // 'saved' | 'current'
+  const [oldVoucherRateMode, setOldVoucherRateMode] = useState('saved');
+
+  const oldSettlementMode = (() => {
+    if (orderType?.toLowerCase() === 'invoice') {
+      if (useOldDirect && useOldVoucher) return 'both';
+      if (useOldVoucher) return 'voucher';
+      if (useOldDirect) return 'value';
+      return 'none';
+    } else {
+      if (useOldDirect && useOldWeight) return 'both';
+      if (useOldWeight) return 'weight';
+      if (useOldDirect) return 'value';
+      return 'none';
+    }
+  })();
 
   /* ─── Charges & Deductions ─── */
   const [otherCharges, setOtherCharges] = useState('');
@@ -293,6 +323,9 @@ export default function Orders({ tabId, isActive }) {
     id: Date.now() + Math.random(),
     name: '', weight: '', size: '', makingCharges: '', specialNotes: '',
     metalValue: 0, total: 0,
+    karigar: '',
+    estimateDate: '',
+    urgencyNote: '',
   });
 
   const recalcItem = (item, rate, mRate) => {
@@ -352,11 +385,144 @@ export default function Orders({ tabId, isActive }) {
     const handler = (e) => {
       if (!isActive) return;
       if (e.ctrlKey && e.key === 's') { e.preventDefault(); handleSave(); }
+      if (e.ctrlKey && e.key === 'p') { e.preventDefault(); handlePrint(); }
       if (e.key === 'Escape' && !showModal) handleCancel();
     };
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
   }, [showModal, isActive]);
+
+  useEffect(() => {
+    if (!isEdit || !editOrderId) return;
+    let isCancelled = false;
+
+    const fetchOrder = async () => {
+      try {
+        setLoadingOrder(true);
+        const res = await api.get(`/orders/${editOrderId}/`);
+        const o = res.data;
+        if (isCancelled || !o) return;
+
+        setFinalInvoiceNo(o.final_invoice_no || null);
+        setOrderNumber(o.order_no || '');
+
+        const metal = o.metal_type ? o.metal_type.charAt(0).toUpperCase() + o.metal_type.slice(1).toLowerCase() : 'Gold';
+        setMetalType(metal);
+        const oType = o.order_type === 'estimate' ? 'Estimate' : 'Invoice';
+        setOrderType(oType);
+
+        let mRate = parseFloat(o.metal_rate || 0);
+        if (mRate > 0) {
+          if (metal.toLowerCase() === 'silver') {
+            if (mRate > 300) mRate = mRate / 10;
+          } else {
+            if (mRate > 2000) mRate = mRate / 10;
+          }
+          setMetalRate(mRate);
+        }
+        setMakingRate(parseFloat(o.making_rate || 0));
+
+        if (o.customer) setCustomerId(o.customer);
+        if (o.customer_detail?.id) setCustomerId(o.customer_detail.id);
+        if (o.customer_detail?.name) setCustName(o.customer_detail.name);
+        if (o.customer_detail?.phone) setCustMobile(o.customer_detail.phone);
+        if (o.customer_detail?.address) setCustAddress(o.customer_detail.address);
+
+        setOrderDate(o.created_at ? o.created_at.split('T')[0] : new Date().toISOString().split('T')[0]);
+        setDeliveryDate(o.delivery_date ? (typeof o.delivery_date === 'string' ? o.delivery_date.split('T')[0] : '') : '');
+        setPriority(o.priority || 'Normal');
+        setOrderStatus(o.order_status ? (o.order_status.charAt(0).toUpperCase() + o.order_status.slice(1).replace('_', ' ')) : 'Pending');
+        setAssignedWorker(o.worker || '');
+        setDesignNotes(o.design_notes || '');
+        setIsIgst(Boolean(parseFloat(o.igst || 0) > 0));
+
+        if (o.others && parseFloat(o.others) > 0) setOtherCharges(String(parseFloat(o.others)));
+        if (o.discount && parseFloat(o.discount) > 0) setDiscount(String(parseFloat(o.discount)));
+        if (o.hallmark && parseFloat(o.hallmark) > 0) {
+          const hv = Number(localStorage.getItem('jewellosoft_hallmark_value')) || 53;
+          const derivedCount = Math.round(parseFloat(o.hallmark) / hv);
+          if (derivedCount > 0) setHallmarkCount(String(derivedCount));
+        }
+        if (o.advance && parseFloat(o.advance) > 0) setAdvance(String(parseFloat(o.advance)));
+        if (o.payment_method) setPaymentMode(o.payment_method.charAt(0).toUpperCase() + o.payment_method.slice(1));
+
+        const smode = o.old_settlement_mode || 'none';
+        if (smode === 'voucher') {
+          setUseOldVoucher(true); setUseOldDirect(false); setUseOldWeight(false);
+        } else if (smode === 'weight') {
+          setUseOldWeight(true); setUseOldDirect(false); setUseOldVoucher(false);
+        } else if (smode === 'value') {
+          setUseOldDirect(true); setUseOldWeight(false); setUseOldVoucher(false);
+        } else if (smode === 'both') {
+          if (oType === 'Invoice') {
+            setUseOldVoucher(true); setUseOldDirect(true); setUseOldWeight(false);
+          } else {
+            setUseOldWeight(true); setUseOldDirect(true); setUseOldVoucher(false);
+          }
+        }
+
+        if (o.old_weight && parseFloat(o.old_weight) > 0) setOldWeight(String(parseFloat(o.old_weight)));
+        if (o.old_value_direct && parseFloat(o.old_value_direct) > 0) setOldValueDirect(String(parseFloat(o.old_value_direct)));
+        if (o.old_deduct_percent && parseFloat(o.old_deduct_percent) > 0) setOldDeductPct(String(parseFloat(o.old_deduct_percent)));
+
+        if (o.old_purchase_voucher_no || o.old_purchase_voucher) {
+          const vNo = o.old_purchase_voucher_no || '';
+          setOldVoucherNo(vNo);
+          setOldVoucherRateMode(o.old_voucher_rate_used || 'saved');
+          if (o.old_purchase_voucher_detail) {
+            setOldVoucherData(o.old_purchase_voucher_detail);
+          } else if (vNo) {
+            api.get(`/old-purchases/vouchers/lookup/?no=${encodeURIComponent(vNo)}`)
+              .then(vRes => { if (vRes.data?.voucher) setOldVoucherData(vRes.data.voucher); })
+              .catch(() => {});
+          }
+        }
+
+        if (o.credit_note_usages && o.credit_note_usages.length > 0) {
+          setAppliedCreditNotes(o.credit_note_usages.map(u => ({
+            credit_note_id: u.credit_note_id,
+            credit_note_no: u.credit_note_no,
+            amount: parseFloat(u.amount_used || 0),
+            reason: u.reason || 'Applied to Order',
+          })));
+        }
+
+        if (o.items && o.items.length > 0) {
+          const mappedItems = o.items.map(it => {
+            const w = it.expected_weight !== undefined ? it.expected_weight : (it.weight !== undefined ? it.weight : '');
+            const mk = it.making_charge !== undefined ? it.making_charge : '';
+            const baseItem = {
+              id: it.id || Date.now() + Math.random(),
+              name: it.product_name || '',
+              weight: String(parseFloat(w) || ''),
+              size: it.size || '',
+              makingCharges: String(parseFloat(mk) || ''),
+              specialNotes: it.design_remarks || '',
+              metalValue: parseFloat(it.metal_value || 0),
+              total: parseFloat(it.total || 0),
+              karigar: it.karigar ? String(it.karigar) : '',
+              estimateDate: it.estimate_date ? it.estimate_date.split('T')[0] : '',
+              urgencyNote: it.urgency_note || '',
+            };
+            return recalcItem(baseItem, mRate, parseFloat(o.making_rate || 0));
+          });
+          setItems(mappedItems);
+        } else {
+          setItems([createEmptyItem()]);
+        }
+
+        setShowModal(false);
+      } catch (err) {
+        console.error(err);
+        toast.error('Failed to load order details.');
+      } finally {
+        if (!isCancelled) setLoadingOrder(false);
+      }
+    };
+
+    fetchOrder();
+    return () => { isCancelled = true; };
+  }, [isEdit, editOrderId]);
 
   const handleFetchVoucher = async () => {
     if (!oldVoucherNo.trim()) return;
@@ -380,7 +546,9 @@ export default function Orders({ tabId, isActive }) {
       const v = data.voucher;
       setOldVoucherData(v);
       setOldWeight(String(v.net_weight));
-      setOldValueDirect(String(v.amount));
+      if (!useOldDirect) {
+        setOldValueDirect('');
+      }
       setOldDeductPct('0');
       
       if (v.customer_detail) {
@@ -422,13 +590,15 @@ export default function Orders({ tabId, isActive }) {
       items,
       metalRate,
       oldSettlementMode,
-      oldWeight,
+      oldWeight: (useOldWeight || (useOldVoucher && oldVoucherRateMode === 'current')) ? oldWeight : 0,
       oldDeductPct,
-      oldValueDirect,
+      oldValueDirect: useOldDirect ? oldValueDirect : 0,
+      oldVoucherAmount: useOldVoucher ? (oldVoucherData?.amount || 0) : 0,
+      oldVoucherNo: useOldVoucher ? oldVoucherNo : '',
       oldVoucherRateMode,
       hallmarkCount,
       hallmarkValue,
-      isInvoice: orderType === 'Invoice',
+      isInvoice: orderType?.toLowerCase() === 'invoice',
       otherCharges,
       advance,
       discount,
@@ -437,7 +607,7 @@ export default function Orders({ tabId, isActive }) {
       gstRate: parseFloat(shop?.default_gst_rate) || 3.0,
       igstRate: parseFloat(shop?.default_igst_rate) || 3.0,
     });
-  }, [items, metalRate, oldSettlementMode, oldWeight, oldDeductPct, oldValueDirect, oldVoucherRateMode, hallmarkCount, hallmarkValue, orderType, otherCharges, advance, discount, creditAppliedAmount, isIgst, shop]);
+  }, [items, metalRate, oldSettlementMode, useOldWeight, useOldDirect, useOldVoucher, oldWeight, oldDeductPct, oldValueDirect, oldVoucherData, oldVoucherNo, oldVoucherRateMode, hallmarkCount, hallmarkValue, orderType, otherCharges, advance, discount, creditAppliedAmount, isIgst, shop]);
 
   /* ─── Print Preview ─── */
   const [printData, setPrintData] = useState(null);
@@ -467,7 +637,7 @@ export default function Orders({ tabId, isActive }) {
           const payload = {
               shop: 1, 
               customer: finalId,
-              order_no: orderNumber || undefined, // Backend gen
+              order_no: orderNumber || undefined,
               order_status: orderStatus.toLowerCase().replace(' ', '_'),
               order_type: orderType.toLowerCase(),
               metal_type: metalType,
@@ -481,14 +651,14 @@ export default function Orders({ tabId, isActive }) {
               subtotal: Number(calc.subtotal || 0).toFixed(2),
               old_weight: Number(calc.oldWt || 0).toFixed(3),
               old_amount: Number(calc.effectiveOldValue || 0).toFixed(2),
-              old_value_direct: Number(calc.oldValueDirect || 0).toFixed(2),
-              old_settlement_mode: calc.oldMode || 'none',
+              old_value_direct: useOldDirect ? Number(oldValueDirect || 0).toFixed(2) : '0.00',
+              old_settlement_mode: oldSettlementMode,
               old_metal_raw_value: Number(calc.oldMV || 0).toFixed(2),
               old_deduct_percent: Number(calc.oldDeductPct || 0).toFixed(2),
               old_deduct_amount: Number(calc.oldDeductAmt || 0).toFixed(2),
-              old_purchase_voucher: oldVoucherData?.id || null,
-              old_purchase_voucher_no: oldVoucherNo || null,
-              old_voucher_rate_used: oldVoucherRateMode || 'saved',
+              old_purchase_voucher: useOldVoucher ? (oldVoucherData?.id || null) : null,
+              old_purchase_voucher_no: useOldVoucher ? (oldVoucherNo || null) : null,
+              old_voucher_rate_used: useOldVoucher ? (oldVoucherRateMode || 'saved') : 'saved',
               advance: Number(calc.advanceVal || 0).toFixed(2),
               cgst: Number(calc.cgst || 0).toFixed(2),
               sgst: Number(calc.sgst || 0).toFixed(2),
@@ -511,24 +681,40 @@ export default function Orders({ tabId, isActive }) {
                   metal_value: Number(it.metalValue || 0).toFixed(2),
                   making_charge: Number(it.makingCharges || 0).toFixed(2),
                   total: Number(it.total || 0).toFixed(2),
-                  status: 'created'
+                  status: 'created',
+                  karigar: it.karigar ? parseInt(it.karigar) : null,
+                  estimate_date: it.estimateDate || null,
+                  urgency_note: it.urgencyNote || '',
+                  karigar_note_status: 'active',
               })),
               design_images: designImages.map(img => img.url),
               credit_note_applications: appliedCreditNotes.map(n => ({ credit_note_id: n.credit_note_id, amount: n.amount }))
           };
           
-          console.log("Payload:", payload);
-          const res = await api.post('/orders/', payload);
-          const savedNo = res.data?.order_no || '';
-          if (savedNo) setOrderNumber(savedNo);
-          if (redirectAfter) {
-            toast.success('Order saved successfully!');
-            closeTabAndSwitch(tabId, '/orders/list', 'Orders List');
+          let savedNo = '';
+          if (isEdit) {
+              const res = await api.put(`/orders/${editOrderId}/`, payload);
+              savedNo = res.data?.order_no || orderNumber;
+              if (savedNo) setOrderNumber(savedNo);
+              if (redirectAfter) {
+                toast.success('Order updated successfully!');
+                closeTabAndSwitch(tabId, '/orders/list', 'Orders List');
+              }
+              return { success: true, order_no: savedNo, created_at: res.data?.created_at };
+          } else {
+              const res = await api.post('/orders/', payload);
+              savedNo = res.data?.order_no || '';
+              if (savedNo) setOrderNumber(savedNo);
+              if (redirectAfter) {
+                toast.success('Order saved successfully!');
+                closeTabAndSwitch(tabId, '/orders/list', 'Orders List');
+              }
+              return { success: true, order_no: savedNo, created_at: res.data?.created_at };
           }
-          return { success: true, order_no: savedNo, created_at: res.data?.created_at };
       } catch (err) {
           console.error(err);
-          toast.error('Failed to save order. Make sure customer is selected and items are valid.');
+          const msg = err.response?.data?.detail || 'Failed to save order. Make sure customer is selected and items are valid.';
+          toast.error(msg);
           return { success: false };
       }
   };
@@ -579,21 +765,31 @@ export default function Orders({ tabId, isActive }) {
               customer: { name: finalCustName, phone: custMobile, address: custAddress },
               meta: { number: assignedOrderNo, date: assignedDate },
               rates: { rate10gm: metalRate * 10, makingPerGm: makingRate, makingRate: makingRate, priority: priority },
-              items: items.map(it => ({
-                  name: it.name + (it.size ? ` (Size: ${it.size})` : ''),
-                  weight: it.weight || 0,
-                  metalValue: it.metalValue || 0,
-                  making: it.makingCharges || 0,
-                  total: it.total || 0
-              })),
+              items: items.map(it => {
+                  const matchedK = karigarList.find(k => String(k.id) === String(it.karigar));
+                  return {
+                      name: it.name + (it.size ? ` (Size: ${it.size})` : ''),
+                      weight: it.weight || 0,
+                      metalValue: it.metalValue || 0,
+                      making: it.makingCharges || 0,
+                      total: it.total || 0,
+                      karigar: matchedK ? matchedK.name : (assignedWorker || '—'),
+                      estimateDate: it.estimateDate || '',
+                      urgencyNote: it.urgencyNote || '',
+                      designRemarks: it.specialNotes || '',
+                  };
+              }),
               oldMetal: calc.hasOld ? {
                   weight: calc.oldWt,
                   value: calc.effectiveOldValue,
-                  mode: calc.oldMode,
+                  mode: oldSettlementMode,
                   rawValue: calc.oldMV,
                   deductPct: calc.oldDeductPct,
                   deductAmt: calc.oldDeductAmt,
-                  voucherNo: oldVoucherNo || null,
+                  voucherNo: useOldVoucher ? (oldVoucherNo || null) : null,
+                  voucherDate: useOldVoucher ? (oldVoucherData?.date || null) : null,
+                  voucherValue: useOldVoucher ? (calc.effectiveOldVoucherValue || parseFloat(oldVoucherData?.amount) || 0) : 0,
+                  directValue: useOldDirect ? (parseFloat(oldValueDirect) || 0) : 0,
                   rateUsed: oldVoucherRateMode
               } : null,
               returnBreakdown: calc.returnBreakdown || null,
@@ -621,7 +817,15 @@ export default function Orders({ tabId, isActive }) {
               payment: { amounts: [
                   { mode: 'ADVANCE', amount: calc.advanceVal }
               ].filter(x => x.amount > 0) },
-              advanceHistory: [],
+              advanceHistory: calc.advanceVal > 0 ? [{
+                  receiptNo: assignedOrderNo && assignedOrderNo !== 'NEW' ? `Order #${assignedOrderNo} (Booking)` : 'Booking Advance',
+                  amount: calc.advanceVal,
+                  paymentMode: paymentMode.toLowerCase(),
+                  date: new Date().toISOString(),
+                  notes: 'Advance at order booking',
+                  status: 'active',
+                  isRefund: false,
+              }] : [],
               designNotes: designNotes || '',
               designImages: designImages.map(img => img.url),
           };
@@ -660,29 +864,77 @@ export default function Orders({ tabId, isActive }) {
   /* ═══ RENDER ═══ */
   if (showModal) return <OrderSetupModal onStart={handleStart} onClose={() => navigate('/dashboard')} />;
 
+  if (loadingOrder) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: 400, gap: 16 }}>
+        <i className="fa-solid fa-spinner fa-spin" style={{ fontSize: 32, color: 'var(--color-primary)' }}></i>
+        <span style={{ color: 'var(--text-secondary)' }}>Loading order details…</span>
+      </div>
+    );
+  }
+
+  if (isEdit && finalInvoiceNo && !loadingOrder) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: 400, gap: 20, padding: 'var(--space-8)' }}>
+        <div style={{ width: 64, height: 64, borderRadius: '50%', background: 'var(--color-danger-bg, #fee2e2)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <i className="fa-solid fa-lock" style={{ fontSize: 28, color: 'var(--color-danger)' }}></i>
+        </div>
+        <h2 style={{ margin: 0, color: 'var(--text-primary)' }}>Order Locked</h2>
+        <p style={{ margin: 0, color: 'var(--text-secondary)', textAlign: 'center', maxWidth: 420, lineHeight: 1.6 }}>
+          Order <strong>{orderNumber}</strong> has been converted to Invoice <strong>{finalInvoiceNo}</strong> and is now locked for editing. To make changes, edit the final invoice directly.
+        </p>
+        <button className="btn btn--ghost" onClick={() => closeTabAndSwitch(tabId, '/orders/list', 'Orders List')}>
+          <i className="fa-solid fa-arrow-left"></i> Back to Orders
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="animate-fade-in">
-      {/* ─── Page Header ─── */}
       <div className="page-header">
         <div className="page-header__top">
           <div className="flex items-center gap-3">
-            <h1 className="page-header__title">New {metalType} Order</h1>
+            <h1 className="page-header__title">
+              {isEdit ? `Edit ${metalType} Order` : `New ${metalType} Order`}
+            </h1>
             <span className={`badge ${orderType === 'Invoice' ? 'badge--primary' : 'badge--info'}`} style={{ fontSize: 'var(--text-sm)', padding: '4px 12px' }}>{orderType}</span>
+            {isEdit && (
+              <span className="badge badge--warning" style={{ fontSize: 'var(--text-xs)', padding: '3px 8px' }}>
+                <i className="fa-solid fa-pen-to-square" style={{ marginRight: 4 }}></i>Edit Mode
+              </span>
+            )}
+            {isEdit && finalInvoiceNo && (
+              <span className="badge badge--danger" style={{ fontSize: 'var(--text-xs)', padding: '3px 8px' }}>
+                <i className="fa-solid fa-triangle-exclamation" style={{ marginRight: 4 }}></i>
+                Billed: {finalInvoiceNo}
+              </span>
+            )}
             <span className="badge badge--warning" style={{ fontSize: 'var(--text-sm)', padding: '4px 12px' }}>
               <i className="fa-solid fa-coins" style={{ marginRight: 4 }}></i>{metalType} @ {fmt(metalRate)}/g
             </span>
             <div className="doc-type-toggle" title="Switch between Invoice and Estimate at any time">
               <button
                 type="button"
-                className={`doc-type-toggle__btn doc-type-toggle__btn--invoice${orderType === 'Invoice' ? ' doc-type-toggle__btn--active' : ''}`}
-                onClick={() => setOrderType('Invoice')}
+                className={`doc-type-toggle__btn doc-type-toggle__btn--invoice${orderType?.toLowerCase() === 'invoice' ? ' doc-type-toggle__btn--active' : ''}`}
+                onClick={() => {
+                  setOrderType('Invoice');
+                  setUseOldWeight(false);
+                  setOldWeight('');
+                }}
               >
                 <i className="fa-solid fa-file-invoice"></i> Invoice
               </button>
               <button
                 type="button"
-                className={`doc-type-toggle__btn doc-type-toggle__btn--estimate${orderType === 'Estimate' ? ' doc-type-toggle__btn--active' : ''}`}
-                onClick={() => setOrderType('Estimate')}
+                className={`doc-type-toggle__btn doc-type-toggle__btn--estimate${orderType?.toLowerCase() === 'estimate' ? ' doc-type-toggle__btn--active' : ''}`}
+                onClick={() => {
+                  setOrderType('Estimate');
+                  setUseOldVoucher(false);
+                  setOldVoucherNo('');
+                  setOldVoucherData(null);
+                  setOldVoucherError(null);
+                }}
               >
                 <i className="fa-solid fa-file-lines"></i> Estimate
               </button>
@@ -693,7 +945,11 @@ export default function Orders({ tabId, isActive }) {
           <div className="page-header__actions">
             <span className="kbd-hint">Ctrl+S Save</span>
             <button className="btn btn--ghost btn--sm" onClick={handleCancel}><i className="fa-solid fa-xmark"></i> Cancel</button>
-            <button className="btn btn--primary" onClick={handleSave}><i className="fa-solid fa-check"></i> Save Order</button>
+            <button className="btn btn--secondary btn--sm" onClick={handlePrint}><i className="fa-solid fa-print"></i> Print</button>
+            <button className="btn btn--primary" onClick={handleSave}>
+              <i className={`fa-solid ${isEdit ? 'fa-floppy-disk' : 'fa-check'}`}></i>
+              {isEdit ? 'Update Order' : 'Save Order'}
+            </button>
           </div>
         </div>
       </div>
@@ -789,7 +1045,7 @@ export default function Orders({ tabId, isActive }) {
           <div className="form-row" style={{ gridTemplateColumns: '1.5fr 1fr 1fr' }}>
             <div className="form-group" style={{ marginBottom: 0 }}>
               <label className="form-label">Assigned Worker / Karigar</label>
-              <WorkerInput value={assignedWorker} onChange={setAssignedWorker} />
+              <WorkerInput value={assignedWorker} onChange={setAssignedWorker} karigars={karigarList} />
             </div>
             <div className="form-group" style={{ marginBottom: 0 }}>
               <label className="form-label">Estimated Days</label>
@@ -833,17 +1089,69 @@ export default function Orders({ tabId, isActive }) {
                   Search for a product or click "Add Item"
                 </td></tr>
               ) : items.map((item, idx) => (
-                <tr key={item.id}>
-                  <td style={{ color: 'var(--text-muted)', fontWeight: 600, fontSize: 'var(--text-sm)' }}>{idx + 1}</td>
-                  <td><ProductNameInput value={item.name} onChange={val => updateItem(item.id, 'name', val)} placeholder="Product name" style={{ height: 32, fontSize: 'var(--text-sm)' }} /></td>
-                  <td><input className="form-input" type="text" placeholder="—" value={item.size} onChange={e => updateItem(item.id, 'size', e.target.value)} style={{ height: 32, fontSize: 'var(--text-sm)' }} /></td>
-                  <td><input className="form-input" type="number" step="0.001" placeholder="0.000" value={item.weight} onChange={e => updateItem(item.id, 'weight', e.target.value)} style={{ height: 32, fontSize: 'var(--text-sm)' }} /></td>
-                  <td><span className="bill-readonly-val">{item.metalValue ? fmt(item.metalValue) : '—'}</span></td>
-                  <td><input className="form-input" type="number" step="1" placeholder="0" value={item.makingCharges} onChange={e => updateItem(item.id, 'makingCharges', e.target.value)} style={{ height: 32, fontSize: 'var(--text-sm)' }} /></td>
-                  <td><span className="bill-readonly-val bill-readonly-val--highlight">{item.total ? fmt(item.total) : '—'}</span></td>
-                  <td><input className="form-input" type="text" placeholder="Notes..." value={item.specialNotes} onChange={e => updateItem(item.id, 'specialNotes', e.target.value)} style={{ height: 32, fontSize: 'var(--text-sm)' }} /></td>
-                  <td><button className="btn btn--ghost btn--sm btn--icon" onClick={() => removeItem(item.id)} style={{ color: 'var(--color-danger)', width: 28, height: 28 }}><i className="fa-solid fa-trash-can" style={{ fontSize: '0.7rem' }}></i></button></td>
-                </tr>
+                <React.Fragment key={item.id}>
+                  <tr>
+                    <td style={{ color: 'var(--text-muted)', fontWeight: 600, fontSize: 'var(--text-sm)' }}>{idx + 1}</td>
+                    <td><ProductNameInput value={item.name} onChange={val => updateItem(item.id, 'name', val)} placeholder="Product name" style={{ height: 32, fontSize: 'var(--text-sm)' }} /></td>
+                    <td><input className="form-input" type="text" placeholder="—" value={item.size} onChange={e => updateItem(item.id, 'size', e.target.value)} style={{ height: 32, fontSize: 'var(--text-sm)' }} /></td>
+                    <td><input className="form-input" type="number" step="0.001" placeholder="0.000" value={item.weight} onChange={e => updateItem(item.id, 'weight', e.target.value)} style={{ height: 32, fontSize: 'var(--text-sm)' }} /></td>
+                    <td><span className="bill-readonly-val">{item.metalValue ? fmt(item.metalValue) : '—'}</span></td>
+                    <td><input className="form-input" type="number" step="1" placeholder="0" value={item.makingCharges} onChange={e => updateItem(item.id, 'makingCharges', e.target.value)} style={{ height: 32, fontSize: 'var(--text-sm)' }} /></td>
+                    <td><span className="bill-readonly-val bill-readonly-val--highlight">{item.total ? fmt(item.total) : '—'}</span></td>
+                    <td><input className="form-input" type="text" placeholder="Notes..." value={item.specialNotes} onChange={e => updateItem(item.id, 'specialNotes', e.target.value)} style={{ height: 32, fontSize: 'var(--text-sm)' }} /></td>
+                    <td><button className="btn btn--ghost btn--sm btn--icon" onClick={() => removeItem(item.id)} style={{ color: 'var(--color-danger)', width: 28, height: 28 }}><i className="fa-solid fa-trash-can" style={{ fontSize: '0.7rem' }}></i></button></td>
+                  </tr>
+                  <tr style={{ background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border-primary)' }}>
+                    <td></td>
+                    <td colSpan={8} style={{ padding: '6px 12px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <span style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 4 }}>
+                            <i className="fa-solid fa-user-gear" style={{ opacity: 0.7 }}></i> Karigar:
+                          </span>
+                          <select
+                            className="form-input form-select"
+                            value={item.karigar || ''}
+                            onChange={e => updateItem(item.id, 'karigar', e.target.value)}
+                            style={{ height: 28, fontSize: 'var(--text-xs)', minWidth: 160, padding: '2px 8px' }}
+                          >
+                            <option value="">Unassigned (Optional)</option>
+                            {karigarList.map(k => (
+                              <option key={k.id} value={k.id}>{k.name}{k.specialty ? ` (${k.specialty})` : ''}</option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <span style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 4 }}>
+                            <i className="fa-solid fa-calendar-day" style={{ opacity: 0.7 }}></i> Est. Date:
+                          </span>
+                          <input
+                            type="date"
+                            className="form-input"
+                            value={item.estimateDate || ''}
+                            onChange={e => updateItem(item.id, 'estimateDate', e.target.value)}
+                            style={{ height: 28, fontSize: 'var(--text-xs)', width: 135, padding: '2px 6px' }}
+                          />
+                        </div>
+
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1, minWidth: 200 }}>
+                          <span style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 4, whiteSpace: 'nowrap' }}>
+                            <i className="fa-solid fa-bell" style={{ opacity: 0.7 }}></i> Urgency Note:
+                          </span>
+                          <input
+                            type="text"
+                            className="form-input"
+                            placeholder="Optional urgency info or workshop instructions..."
+                            value={item.urgencyNote || ''}
+                            onChange={e => updateItem(item.id, 'urgencyNote', e.target.value)}
+                            style={{ height: 28, fontSize: 'var(--text-xs)', flex: 1, padding: '2px 8px' }}
+                          />
+                        </div>
+                      </div>
+                    </td>
+                  </tr>
+                </React.Fragment>
               ))}
             </tbody>
           </table>
@@ -903,28 +1211,94 @@ export default function Orders({ tabId, isActive }) {
               <span className="billing-form__header-title" style={{ fontSize: 'var(--text-sm)' }}><i className="fa-solid fa-scale-balanced" style={{ marginRight: 8, opacity: 0.6 }}></i>Old Metal Exchange</span>
             </div>
             <div className="billing-form__body" style={{ padding: 'var(--space-3) var(--space-5) var(--space-4)' }}>
-              {/* Settlement Mode Toggle */}
               <div style={{ display: 'flex', gap: 'var(--space-2)', marginBottom: 'var(--space-3)', flexWrap: 'wrap' }}>
-                {[['none', 'No Old Metal', 'fa-xmark'], ['weight', 'By Weight', 'fa-weight-scale'], ['value', 'By Direct Value', 'fa-indian-rupee-sign'], ['voucher', 'By Purchase Voucher', 'fa-ticket']].map(([mode, label, icon]) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    className={`btn btn--sm ${oldSettlementMode === mode ? 'btn--primary' : 'btn--ghost'}`}
-                    onClick={() => { 
-                      setOldSettlementMode(mode); 
-                      if (mode === 'none') { setOldWeight(''); setOldValueDirect(''); setOldVoucherData(null); setOldVoucherNo(''); setOldVoucherError(null); } 
-                      if (mode === 'voucher') { setOldWeight(''); setOldValueDirect(''); }
-                    }}
-                    style={{ flex: 'auto', fontSize: 'var(--text-xs)', gap: 4, minWidth: 110 }}
-                  >
-                    <i className={`fa-solid ${icon}`}></i> {label}
-                  </button>
-                ))}
+                <button
+                  type="button"
+                  className={`btn btn--sm ${oldSettlementMode === 'none' ? 'btn--primary' : 'btn--ghost'}`}
+                  onClick={() => {
+                    setUseOldWeight(false);
+                    setUseOldDirect(false);
+                    setUseOldVoucher(false);
+                    setOldWeight('');
+                    setOldValueDirect('');
+                    setOldVoucherData(null);
+                    setOldVoucherNo('');
+                    setOldVoucherError(null);
+                  }}
+                  style={{ flex: 'auto', fontSize: 'var(--text-xs)', gap: 4, minWidth: 110 }}
+                >
+                  <i className="fa-solid fa-xmark"></i> No Old Metal
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn--sm ${useOldWeight ? 'btn--primary' : 'btn--ghost'}`}
+                  disabled={orderType?.toLowerCase() === 'invoice'}
+                  title={orderType?.toLowerCase() === 'invoice' ? 'By Weight is deactivated for Invoice' : ''}
+                  onClick={() => {
+                    if (orderType?.toLowerCase() === 'invoice') return;
+                    setUseOldWeight(prev => {
+                      const next = !prev;
+                      if (!next) setOldWeight('');
+                      return next;
+                    });
+                  }}
+                  style={{
+                    flex: 'auto',
+                    fontSize: 'var(--text-xs)',
+                    gap: 4,
+                    minWidth: 110,
+                    opacity: orderType?.toLowerCase() === 'invoice' ? 0.4 : 1,
+                    cursor: orderType?.toLowerCase() === 'invoice' ? 'not-allowed' : 'pointer'
+                  }}
+                >
+                  <i className="fa-solid fa-weight-scale"></i> By Weight
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn--sm ${useOldDirect ? 'btn--primary' : 'btn--ghost'}`}
+                  onClick={() => {
+                    setUseOldDirect(prev => {
+                      const next = !prev;
+                      if (!next) setOldValueDirect('');
+                      return next;
+                    });
+                  }}
+                  style={{ flex: 'auto', fontSize: 'var(--text-xs)', gap: 4, minWidth: 110 }}
+                >
+                  <i className="fa-solid fa-indian-rupee-sign"></i> By Direct Value
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn--sm ${useOldVoucher ? 'btn--primary' : 'btn--ghost'}`}
+                  disabled={orderType?.toLowerCase() === 'estimate'}
+                  title={orderType?.toLowerCase() === 'estimate' ? 'Purchase Voucher is deactivated for Estimate' : ''}
+                  onClick={() => {
+                    if (orderType?.toLowerCase() === 'estimate') return;
+                    setUseOldVoucher(prev => {
+                      const next = !prev;
+                      if (!next) {
+                        setOldVoucherNo('');
+                        setOldVoucherData(null);
+                        setOldVoucherError(null);
+                      }
+                      return next;
+                    });
+                  }}
+                  style={{
+                    flex: 'auto',
+                    fontSize: 'var(--text-xs)',
+                    gap: 4,
+                    minWidth: 110,
+                    opacity: orderType?.toLowerCase() === 'estimate' ? 0.4 : 1,
+                    cursor: orderType?.toLowerCase() === 'estimate' ? 'not-allowed' : 'pointer'
+                  }}
+                >
+                  <i className="fa-solid fa-ticket"></i> By Purchase Voucher
+                </button>
               </div>
 
-              {oldSettlementMode === 'voucher' && (
+              {useOldVoucher && (
                 <>
-                  {/* Voucher lookup */}
                   <div style={{ marginBottom: 'var(--space-3)' }}>
                     <label className="form-label">Purchase Voucher No.</label>
                     <div className="flex gap-2">
@@ -971,7 +1345,6 @@ export default function Orders({ tabId, isActive }) {
                           <span style={{ color: 'var(--color-accent)' }}>₹{Number(oldVoucherData.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
                         </div>
                       </div>
-                      {/* Rate Mode Toggle */}
                       <div style={{ marginBottom: 'var(--space-3)' }}>
                         <label className="form-label">Rate to Use</label>
                         <div className="flex gap-2">
@@ -988,79 +1361,75 @@ export default function Orders({ tabId, isActive }) {
                           ))}
                         </div>
                       </div>
-                      {calc.hasOld && (
-                        <div className="bill-old-summary animate-fade-in">
-                          <div className="flex justify-between" style={{ fontWeight: 700, color: 'var(--color-accent)' }}>
-                            <span>Effective Old Value ({oldVoucherRateMode === 'saved' ? 'Saved' : 'Current'} Rate)</span>
-                            <span>{fmt(calc.effectiveOldValue)}</span>
-                          </div>
-                        </div>
-                      )}
                     </>
                   )}
                 </>
               )}
 
-              {(oldSettlementMode === 'weight' || oldSettlementMode === 'value') && (
+              {(useOldWeight || useOldDirect) && (
                 <>
-                  <div className="form-row" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
-                    <div className="form-group" style={{ marginBottom: 'var(--space-2)' }}>
-                      <label className="form-label" style={{ opacity: oldSettlementMode === 'value' ? 0.4 : 1 }}>Old Metal Weight (g)</label>
-                      <input
-                        className="form-input" type="number" step="0.001" placeholder="0.000"
-                        value={oldWeight}
-                        onChange={e => setOldWeight(e.target.value)}
-                        disabled={oldSettlementMode === 'value'}
-                        style={{ opacity: oldSettlementMode === 'value' ? 0.4 : 1 }}
-                      />
-                    </div>
-                    <div className="form-group" style={{ marginBottom: 'var(--space-2)' }}>
-                      <label className="form-label" style={{ opacity: oldSettlementMode === 'value' ? 0.4 : 1 }}>Deduction %</label>
-                      <div className="flex gap-2">
-                        <select
-                          className="form-input form-select" value={oldDeductPct}
-                          onChange={e => setOldDeductPct(e.target.value)}
-                          disabled={oldSettlementMode === 'value'}
-                          style={{ width: '50%', opacity: oldSettlementMode === 'value' ? 0.4 : 1 }}
-                        >
-                          <option value="8">8%</option>
-                          <option value="10">10%</option>
-                          <option value="12">12%</option>
-                        </select>
+                  <div className="form-row" style={{ gridTemplateColumns: useOldWeight && useOldDirect ? '1fr 1fr 1fr' : useOldWeight ? '1fr 1fr' : '1fr' }}>
+                    {useOldWeight && (
+                      <>
+                        <div className="form-group" style={{ marginBottom: 'var(--space-2)' }}>
+                          <label className="form-label">Old Metal Weight (g)</label>
+                          <input
+                            className="form-input" type="number" step="0.001" placeholder="0.000"
+                            value={oldWeight}
+                            onChange={e => setOldWeight(e.target.value)}
+                          />
+                        </div>
+                        <div className="form-group" style={{ marginBottom: 'var(--space-2)' }}>
+                          <label className="form-label">Deduction %</label>
+                          <div className="flex gap-2">
+                            <select
+                              className="form-input form-select" value={oldDeductPct}
+                              onChange={e => setOldDeductPct(e.target.value)}
+                              style={{ width: '50%' }}
+                            >
+                              <option value="8">8%</option>
+                              <option value="10">10%</option>
+                              <option value="12">12%</option>
+                            </select>
+                            <input
+                              className="form-input" type="number" step="0.1" placeholder="Custom %"
+                              value={oldDeductPct}
+                              onChange={e => setOldDeductPct(e.target.value)}
+                              style={{ width: '50%' }}
+                            />
+                          </div>
+                        </div>
+                      </>
+                    )}
+                    {useOldDirect && (
+                      <div className="form-group" style={{ marginBottom: 'var(--space-2)' }}>
+                        <label className="form-label">Old Value (₹)</label>
                         <input
-                          className="form-input" type="number" step="0.1" placeholder="Custom %"
-                          value={oldDeductPct}
-                          onChange={e => setOldDeductPct(e.target.value)}
-                          disabled={oldSettlementMode === 'value'}
-                          style={{ width: '50%', opacity: oldSettlementMode === 'value' ? 0.4 : 1 }}
+                          className="form-input" type="number" step="1" placeholder="Enter amount"
+                          value={oldValueDirect}
+                          onChange={e => setOldValueDirect(e.target.value)}
+                          style={{ fontWeight: 600, color: 'var(--color-accent)' }}
                         />
                       </div>
-                    </div>
-                    <div className="form-group" style={{ marginBottom: 'var(--space-2)' }}>
-                      <label className="form-label" style={{ opacity: oldSettlementMode === 'weight' ? 0.4 : 1 }}>Old Value (₹)</label>
-                      <input
-                        className="form-input" type="number" step="1" placeholder="Enter amount"
-                        value={oldValueDirect}
-                        onChange={e => setOldValueDirect(e.target.value)}
-                        disabled={oldSettlementMode === 'weight'}
-                        style={{ opacity: oldSettlementMode === 'weight' ? 0.4 : 1, fontWeight: 600, color: 'var(--color-accent)' }}
-                      />
-                    </div>
+                    )}
                   </div>
                   {calc.hasOld && (
                     <div className="bill-old-summary animate-fade-in">
-                      {oldSettlementMode === 'weight' && (
+                      {useOldWeight && (
                         <>
                           <div className="flex justify-between"><span>Old metal Rate</span><span style={{ fontWeight: 600 }}>{fmt(Math.abs((metalRate * (calc.returnBreakdown?.deductionPct ?? calc.oldDeductPct ?? 0) / 100) - metalRate))}</span></div>
-                          <div className="flex justify-between"><span>Old Metal Value</span><span style={{ fontWeight: 600 }}>{fmt(calc.oldMV)}</span></div>
+                          <div className="flex justify-between"><span>Old Metal Value (Weight)</span><span style={{ fontWeight: 600 }}>{fmt(calc.oldMV)}</span></div>
                           {calc.oldDeductAmt > 0 && (
                             <div className="flex justify-between"><span>Deduction ({oldDeductPct}%)</span><span style={{ color: 'var(--color-danger)' }}>−{fmt(calc.oldDeductAmt)}</span></div>
                           )}
                         </>
                       )}
-                      <div className="flex justify-between" style={{ fontWeight: 700, color: 'var(--color-accent)', borderTop: oldSettlementMode === 'weight' ? '1px solid var(--border-primary)' : 'none', paddingTop: oldSettlementMode === 'weight' ? 6 : 0, marginTop: oldSettlementMode === 'weight' ? 6 : 0 }}>
-                        <span>{oldSettlementMode === 'value' ? 'Old Value (Direct Entry)' : 'Old Value (Credit)'}</span>
-                        <span>{fmt(calc.oldMV - calc.oldDeductAmt)}</span>
+                      {useOldDirect && (parseFloat(oldValueDirect) || 0) > 0 && (
+                        <div className="flex justify-between"><span>Old Value (Direct Entry)</span><span style={{ fontWeight: 600 }}>{fmt(parseFloat(oldValueDirect) || 0)}</span></div>
+                      )}
+                      <div className="flex justify-between" style={{ fontWeight: 700, color: 'var(--color-accent)', borderTop: (useOldWeight || useOldVoucher) ? '1px solid var(--border-primary)' : 'none', paddingTop: 6, marginTop: 6 }}>
+                        <span>Total Old Metal Credit</span>
+                        <span>{fmt(calc.effectiveOldValue)}</span>
                       </div>
                     </div>
                   )}
@@ -1255,29 +1624,6 @@ export default function Orders({ tabId, isActive }) {
               ) : (
                 <>
                   <div className="bill-sline"><span>New Product Value <span style={{ color: 'var(--text-muted)', fontSize: '0.7rem' }}>({calc.totalWeight.toFixed(3)}g × ₹{metalRate.toLocaleString('en-IN')} + Making)</span></span><span>{fmt(calc.newProductValue)}</span></div>
-                  {calc.hasOld && (
-                    oldSettlementMode === 'voucher' && oldVoucherData ? (
-                      <div style={{ padding: '8px 10px', background: 'var(--bg-surface)', border: '1px solid var(--border-primary)', borderRadius: 'var(--radius-md)', margin: '6px 0', fontSize: 'var(--text-xs)' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, color: 'var(--color-primary)', marginBottom: 3 }}>
-                          <span><i className="fa-solid fa-ticket" style={{ marginRight: 5 }} />Voucher #{oldVoucherData.voucher_no}</span>
-                          <span style={{ color: 'var(--color-danger)' }}>−{fmt(calc.effectiveOldValue)}</span>
-                        </div>
-                        <div style={{ color: 'var(--text-secondary)', display: 'flex', justifyContent: 'space-between' }}>
-                          <span>{oldVoucherData.metal_type?.toUpperCase()} {oldVoucherData.purity} • {Number(oldVoucherData.net_weight || 0).toFixed(3)}g</span>
-                          <span>{oldVoucherRateMode === 'saved' ? `Saved: ₹${Number(oldVoucherData.rate_per_10gm || 0).toLocaleString('en-IN')}/10g` : `Current: ₹${(metalRate * 10).toLocaleString('en-IN')}/10g`}</span>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="bill-sline" style={{ color: 'var(--color-danger)' }}>
-                        <span>(−) Old {metalType} {calc.oldMode === 'value' ? '(Direct)' : `(${calc.oldWt.toFixed(3)}g)`}</span>
-                        <span>{fmt(calc.effectiveOldValue)}</span>
-                      </div>
-                    )
-                  )}
-                  <div className="bill-sline" style={{ fontWeight: 600, borderBottom: '1px dashed var(--border-primary)', paddingBottom: 8, marginBottom: 8 }}>
-                    <span>Subtotal</span><span>{fmt(calc.subtotal)}</span>
-                  </div>
-                  {calc.otherChargesVal > 0 && <div className="bill-sline"><span>(+) Other Charges</span><span>{fmt(calc.otherChargesVal)}</span></div>}
                   {calc.hallmarkAmt > 0 && (
                     <div className="bill-sline">
                       <span>(+) Hallmark <span style={{ color: 'var(--text-muted)' }}>({hallmarkCount} × ₹{hallmarkValue})</span></span>
@@ -1295,6 +1641,38 @@ export default function Orders({ tabId, isActive }) {
                       <span>GST Base: {fmt(calc.gstBase)}</span><span></span>
                     </div>
                   </>)}
+                  {calc.otherChargesVal > 0 && <div className="bill-sline"><span>(+) Other Charges</span><span>{fmt(calc.otherChargesVal)}</span></div>}
+                  <div className="bill-sline" style={{ fontWeight: 600, borderBottom: '1px dashed var(--border-primary)', paddingBottom: 8, marginBottom: 8 }}>
+                    <span>Subtotal</span><span>{fmt(calc.subtotal)}</span>
+                  </div>
+                  {calc.hasOld && (
+                    <>
+                      {useOldVoucher && oldVoucherData && (
+                        <div style={{ padding: '8px 10px', background: 'var(--bg-surface)', border: '1px solid var(--border-primary)', borderRadius: 'var(--radius-md)', margin: '6px 0', fontSize: 'var(--text-xs)' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, color: 'var(--color-primary)', marginBottom: 3 }}>
+                            <span><i className="fa-solid fa-ticket" style={{ marginRight: 5 }} />Voucher #{oldVoucherData.voucher_no}</span>
+                            <span style={{ color: 'var(--color-danger)' }}>−{fmt(calc.effectiveOldVoucherValue || calc.oldVoucherAmount || 0)}</span>
+                          </div>
+                          <div style={{ color: 'var(--text-secondary)', display: 'flex', justifyContent: 'space-between' }}>
+                            <span>{oldVoucherData.metal_type?.toUpperCase()} {oldVoucherData.purity} • {Number(oldVoucherData.net_weight || 0).toFixed(3)}g</span>
+                            <span>{oldVoucherRateMode === 'saved' ? `Saved: ₹${Number(oldVoucherData.rate_per_10gm || 0).toLocaleString('en-IN')}/10g` : `Current: ₹${(metalRate * 10).toLocaleString('en-IN')}/10g`}</span>
+                          </div>
+                        </div>
+                      )}
+                      {useOldWeight && (
+                        <div className="bill-sline" style={{ color: 'var(--color-danger)' }}>
+                          <span>(−) Old {metalType} ({calc.oldWt.toFixed(3)}g)</span>
+                          <span>{fmt(calc.oldMV - calc.oldDeductAmt)}</span>
+                        </div>
+                      )}
+                      {useOldDirect && (parseFloat(oldValueDirect) || 0) > 0 && (
+                        <div className="bill-sline" style={{ color: 'var(--color-danger)' }}>
+                          <span>(−) Old {metalType} (Direct Value)</span>
+                          <span>{fmt(parseFloat(oldValueDirect) || 0)}</span>
+                        </div>
+                      )}
+                    </>
+                  )}
                   {calc.advanceVal > 0 && (
                     <div className="bill-sline bill-sline--deduct" style={{ color: '#059669' }}>
                       <span>(−) Advance Paid <span style={{ color: 'var(--text-muted)', fontSize: '0.7rem' }}>({paymentMode?.toUpperCase() || 'CASH'})</span></span>
@@ -1379,11 +1757,23 @@ export default function Orders({ tabId, isActive }) {
           <div style={{ padding: 'var(--space-3) var(--space-5) var(--space-4)', borderTop: '1px solid var(--border-primary)', display: 'flex', gap: 'var(--space-3)' }}>
             <button className="btn btn--ghost" onClick={handleCancel} style={{ flex: 1 }}><i className="fa-solid fa-xmark"></i> Cancel</button>
             <button className="btn btn--ghost" onClick={handlePrint} style={{ flex: 1 }}><i className="fa-solid fa-print"></i> Print</button>
-            <button className="btn btn--success" onClick={() => handleSave(true)} style={{ flex: 1.5 }}><i className="fa-solid fa-check"></i> Save Order</button>
+            <button className="btn btn--success" onClick={() => handleSave(true)} style={{ flex: 1.5 }}>
+              <i className={`fa-solid ${isEdit ? 'fa-floppy-disk' : 'fa-check'}`}></i>
+              {isEdit ? 'Update Order' : 'Save Order'}
+            </button>
           </div>
         </div>
       </div>
-      <PrintPreviewModal isOpen={!!printData} data={printData} onClose={() => setPrintData(null)} onConfirmPrint={handleConfirmPrint} />
+      <PrintPreviewModal
+        isOpen={!!printData}
+        data={printData}
+        onClose={() => setPrintData(null)}
+        onConfirmPrint={handleConfirmPrint}
+        onAfterPrint={() => {
+          setPrintData(null);
+          closeTabAndSwitch(tabId, '/orders/list', 'Orders List');
+        }}
+      />
       {showCustWarning && (
         <>
           <div className="overlay" style={{ zIndex: 11000 }} onClick={handleCancelWarning} />

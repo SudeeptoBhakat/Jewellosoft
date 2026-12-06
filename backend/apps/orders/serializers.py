@@ -49,6 +49,7 @@ class OrderImageSerializer(serializers.ModelSerializer):
 
 class OrderItemSerializer(serializers.ModelSerializer):
     inventory_item_detail = serializers.SerializerMethodField()
+    karigar_name = serializers.SerializerMethodField()
 
     class Meta:
         model = OrderItem
@@ -65,6 +66,11 @@ class OrderItemSerializer(serializers.ModelSerializer):
                 "net_weight": str(obj.inventory_item.net_weight),
                 "status": obj.inventory_item.status,
             }
+        return None
+
+    def get_karigar_name(self, obj):
+        if obj.karigar:
+            return obj.karigar.name
         return None
 
 
@@ -86,12 +92,21 @@ class OrderSerializer(serializers.ModelSerializer):
 
     old_purchase_voucher_no = serializers.SerializerMethodField()
     old_purchase_voucher_detail = serializers.SerializerMethodField()
+    final_invoice_no = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
         fields = '__all__'
         validators = []
         read_only_fields = ('created_at', 'updated_at')
+
+    def get_final_invoice_no(self, obj):
+        try:
+            if hasattr(obj, 'final_invoice') and obj.final_invoice:
+                return obj.final_invoice.invoice_no
+        except Exception:
+            pass
+        return None
 
     def get_old_purchase_voucher_no(self, obj):
         return obj.old_purchase_voucher.voucher_no if obj.old_purchase_voucher else None
@@ -202,7 +217,7 @@ class OrderSerializer(serializers.ModelSerializer):
                 else:
                     raise
 
-        if order.old_settlement_mode == 'voucher' and order.old_purchase_voucher:
+        if (order.old_settlement_mode in ('voucher', 'both') or order.old_purchase_voucher) and order.old_purchase_voucher:
             from apps.old_purchases.services import apply_voucher
             if order.order_type == 'estimate':
                 apply_voucher(order.old_purchase_voucher, estimate_no=order.order_no)

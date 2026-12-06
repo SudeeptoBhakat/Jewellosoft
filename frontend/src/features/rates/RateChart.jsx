@@ -234,9 +234,9 @@ export default function RateChart({ isActive = true }) {
               <th>Date</th>
               <th>Gold 24K</th>
               <th>Gold 22K</th>
-              <th>Gold 18K</th>
+              <th className="col-hide-md">Gold 18K</th>
               <th>Silver 999</th>
-              <th>Silver 925</th>
+              <th className="col-hide-lg">Silver 925</th>
             </tr>
           </thead>
           <tbody>
@@ -253,9 +253,9 @@ export default function RateChart({ isActive = true }) {
                 <td style={{ fontWeight: 500 }}>{new Date(row.created_at).toLocaleDateString()}</td>
                 <td style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>{row.metal_type === 'gold24k' ? <><div style={{fontWeight: 700}}>₹{(row.rate_per_10gm/10).toFixed(2)}</div><div style={{fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 400}}>Mk: ₹{(row.making_per_10gm/10 || 0).toFixed(2)}</div></> : '—'}</td>
                 <td style={{ fontVariantNumeric: 'tabular-nums' }}>{row.metal_type === 'gold22k' ? <><div style={{fontWeight: 700}}>₹{(row.rate_per_10gm/10).toFixed(2)}</div><div style={{fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 400}}>Mk: ₹{(row.making_per_10gm/10 || 0).toFixed(2)}</div></> : '—'}</td>
-                <td style={{ fontVariantNumeric: 'tabular-nums' }}>{row.metal_type === 'gold18k' ? <><div style={{fontWeight: 700}}>₹{(row.rate_per_10gm/10).toFixed(2)}</div><div style={{fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 400}}>Mk: ₹{(row.making_per_10gm/10 || 0).toFixed(2)}</div></> : '—'}</td>
+                <td className="col-hide-md" style={{ fontVariantNumeric: 'tabular-nums' }}>{row.metal_type === 'gold18k' ? <><div style={{fontWeight: 700}}>₹{(row.rate_per_10gm/10).toFixed(2)}</div><div style={{fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 400}}>Mk: ₹{(row.making_per_10gm/10 || 0).toFixed(2)}</div></> : '—'}</td>
                 <td style={{ fontVariantNumeric: 'tabular-nums' }}>{row.metal_type === 'silver999' ? <><div style={{fontWeight: 700}}>₹{(row.rate_per_10gm/10).toFixed(2)}</div><div style={{fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 400}}>Mk: ₹{(row.making_per_10gm/10 || 0).toFixed(2)}</div></> : '—'}</td>
-                <td style={{ fontVariantNumeric: 'tabular-nums' }}>{row.metal_type === 'silver925' ? <><div style={{fontWeight: 700}}>₹{(row.rate_per_10gm/10).toFixed(2)}</div><div style={{fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 400}}>Mk: ₹{(row.making_per_10gm/10 || 0).toFixed(2)}</div></> : '—'}</td>
+                <td className="col-hide-lg" style={{ fontVariantNumeric: 'tabular-nums' }}>{row.metal_type === 'silver925' ? <><div style={{fontWeight: 700}}>₹{(row.rate_per_10gm/10).toFixed(2)}</div><div style={{fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 400}}>Mk: ₹{(row.making_per_10gm/10 || 0).toFixed(2)}</div></> : '—'}</td>
               </tr>
             ))}
           </tbody>
