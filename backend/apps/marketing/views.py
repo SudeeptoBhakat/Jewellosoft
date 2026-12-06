@@ -19,9 +19,15 @@ logger = logging.getLogger("jewellosoft.marketing")
 
 class WhatsAppSessionView(views.APIView):
     def get(self, request):
+<<<<<<< HEAD
         shop = getattr(request, 'shop', None)
         if not shop:
             return response.Response({"error": "Shop not configured for current user session."}, status=status.HTTP_400_BAD_REQUEST)
+=======
+        shop = request.shop or Shop.objects.first()
+        if not shop:
+            return response.Response({"error": "Shop not found."}, status=status.HTTP_400_BAD_REQUEST)
+>>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
         
         session = WhatsAppService.get_or_create_session(shop)
         session.status = "connected"
@@ -29,9 +35,15 @@ class WhatsAppSessionView(views.APIView):
         return response.Response(serializer.data)
 
     def post(self, request):
+<<<<<<< HEAD
         shop = getattr(request, 'shop', None)
         if not shop:
             return response.Response({"error": "Shop not configured for current user session."}, status=status.HTTP_400_BAD_REQUEST)
+=======
+        shop = request.shop or Shop.objects.first()
+        if not shop:
+            return response.Response({"error": "Shop not found."}, status=status.HTTP_400_BAD_REQUEST)
+>>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
 
         action_type = request.data.get('action', 'update_config')
         session = WhatsAppService.get_or_create_session(shop)
@@ -53,9 +65,15 @@ class SingleWhatsAppSendView(views.APIView):
     parser_classes = (MultiPartParser, FormParser, JSONParser)
 
     def post(self, request):
+<<<<<<< HEAD
         shop = getattr(request, 'shop', None)
         if not shop:
             return response.Response({"error": "Shop not configured for current user session."}, status=status.HTTP_400_BAD_REQUEST)
+=======
+        shop = request.shop or Shop.objects.first()
+        if not shop:
+            return response.Response({"error": "Shop not found."}, status=status.HTTP_400_BAD_REQUEST)
+>>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
 
         customer_id = request.data.get('customer_id')
         phone = request.data.get('phone')
@@ -90,15 +108,25 @@ class MarketingCampaignViewSet(viewsets.ModelViewSet):
     parser_classes = (MultiPartParser, FormParser, JSONParser)
 
     def get_queryset(self):
+<<<<<<< HEAD
         shop = getattr(self.request, 'shop', None)
+=======
+        shop = self.request.shop or Shop.objects.first()
+>>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
         if not shop:
             return MarketingCampaign.objects.none()
         return MarketingCampaign.objects.filter(shop=shop).order_by('-created_at')
 
     def create(self, request, *args, **kwargs):
+<<<<<<< HEAD
         shop = getattr(request, 'shop', None)
         if not shop:
             return response.Response({"error": "Shop not configured for current user session."}, status=status.HTTP_400_BAD_REQUEST)
+=======
+        shop = request.shop or Shop.objects.first()
+        if not shop:
+            return response.Response({"error": "Shop not found."}, status=status.HTTP_400_BAD_REQUEST)
+>>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
 
         title = request.data.get('title', 'Promotional Broadcast').strip()
         message_text = request.data.get('message_text', '').strip()
@@ -181,7 +209,11 @@ class MessageTemplateViewSet(viewsets.ModelViewSet):
     pagination_class = None
 
     def get_queryset(self):
+<<<<<<< HEAD
         shop = getattr(self.request, 'shop', None)
+=======
+        shop = self.request.shop or Shop.objects.first()
+>>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
         if not shop:
             return MessageTemplate.objects.none()
         
@@ -193,9 +225,13 @@ class MessageTemplateViewSet(viewsets.ModelViewSet):
         return qs.order_by('name')
 
     def perform_create(self, serializer):
+<<<<<<< HEAD
         shop = getattr(self.request, 'shop', None)
         if not shop:
             raise serializers.ValidationError({"error": "Shop not configured."})
+=======
+        shop = self.request.shop or Shop.objects.first()
+>>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
         serializer.save(shop=shop)
 
     def _seed_default_templates(self, shop):

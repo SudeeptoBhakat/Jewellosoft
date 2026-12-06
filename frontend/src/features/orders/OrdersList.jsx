@@ -191,7 +191,11 @@ function AdvanceHoverCell({ order }) {
   );
 }
 
+<<<<<<< HEAD
 function OrderDetailModal({ order, onClose, onPrint, onPrintKarigarNote, onUpdateItemStatus, onAddToInventory, onEdit }) {
+=======
+function OrderDetailModal({ order, onClose, onPrint, onPrintKarigarNote, onUpdateItemStatus, onAddToInventory }) {
+>>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
   if (!order) return null;
   const totalWeight = order.items?.reduce((s, i) => s + parseFloat(i.expected_weight || 0), 0) || 0;
   const allComplete = order.items?.every(i => i.status === 'complete');
@@ -1275,10 +1279,15 @@ export default function OrdersList({ isActive = true }) {
           onPrintKarigarNote={() => { setViewOrder(null); handlePrintKarigarNote(viewOrder); }}
           onUpdateItemStatus={handleUpdateItemStatus}
           onAddToInventory={(item) => setInventoryItem({ item, orderId: viewOrder.id })}
+<<<<<<< HEAD
           onEdit={(ord) => setEditOrder(ord)}
         />
       )}
       {editOrder && <EditOrderModal order={editOrder} onClose={() => setEditOrder(null)} onConfirm={handleEditConfirm} />}
+=======
+        />
+      )}
+>>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
       {inventoryItem && <InventoryModal item={inventoryItem.item} orderId={inventoryItem.orderId} onClose={() => setInventoryItem(null)} onSuccess={handleInventorySuccess} />}
       <PrintPreviewModal isOpen={!!printData} data={printData} onClose={() => setPrintData(null)} />
     </div>

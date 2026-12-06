@@ -17,7 +17,14 @@ export const useAuth = () => useContext(AuthContext);
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
-  const [shop, setShop] = useState(null);
+  const [shop, setShop] = useState(() => {
+    try {
+      const cached = localStorage.getItem('jewellosoft_shop_info');
+      return cached ? JSON.parse(cached) : null;
+    } catch {
+      return null;
+    }
+  });
   const [loading, setLoading] = useState(true);
 
   const syncShop = useCallback(async () => {
@@ -26,15 +33,28 @@ export function AuthProvider({ children }) {
       if (res.data) {
         setShop(res.data);
         localStorage.setItem('jewellosoft_shop_info', JSON.stringify(res.data));
+<<<<<<< HEAD
+=======
+        // Sync hallmark_value to localStorage for billing module
+>>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
         if (res.data.hallmark_value) {
           localStorage.setItem('jewellosoft_hallmark_value', res.data.hallmark_value);
         }
       }
     } catch (err) {
+<<<<<<< HEAD
       console.warn('[AuthContext] Shop sync failed:', err?.message);
       if (err.response?.status === 401 || err.response?.status === 404) {
         setShop(null);
         localStorage.removeItem('jewellosoft_shop_info');
+=======
+      if (err.response?.status === 404) {
+        // Only clear if 404 and no cached shop
+        const cached = localStorage.getItem('jewellosoft_shop_info');
+        if (!cached) setShop(null);
+      } else {
+        console.warn('[AuthContext] Shop sync failed:', err?.message);
+>>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
       }
     }
   }, []);
@@ -88,7 +108,9 @@ export function AuthProvider({ children }) {
 
       const userData = data.user || { email, is_offline: true };
       setUser(userData);
-      setShop(data.shop || null);
+      if (data.shop) {
+        localStorage.setItem('jewellosoft_shop_info', JSON.stringify(data.shop));
+      }
 
       if (data.shop) {
         localStorage.setItem('jewellosoft_shop_info', JSON.stringify(data.shop));
@@ -127,9 +149,16 @@ export function AuthProvider({ children }) {
 
       if (data.shop) {
         localStorage.setItem('jewellosoft_shop_info', JSON.stringify(data.shop));
+<<<<<<< HEAD
         if (data.shop.hallmark_value) {
           localStorage.setItem('jewellosoft_hallmark_value', data.shop.hallmark_value);
         }
+=======
+      }
+
+      if (data.shop?.hallmark_value) {
+        localStorage.setItem('jewellosoft_hallmark_value', data.shop.hallmark_value);
+>>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
       }
 
       return { needsEmailConfirmation: false };

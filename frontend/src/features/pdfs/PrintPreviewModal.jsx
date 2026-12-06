@@ -52,6 +52,10 @@ export default function PrintPreviewModal({ isOpen, onClose, data, CustomPDFTemp
         };
     }, [data, confirmedData, hideMetalValue, hideMaking, hideCustomerDetails, hideRate]);
 
+<<<<<<< HEAD
+=======
+    /* Render/save/print the physical document (native Electron in desktop, window.print on web). */
+>>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
     const doPhysicalPrint = async (activeData, forcePdfMode = false) => {
         const settings = getBillPrinterSettings();
         const isPdfMode = forcePdfMode || settings.outputMode === 'pdf';
@@ -63,12 +67,18 @@ export default function PrintPreviewModal({ isOpen, onClose, data, CustomPDFTemp
                 const res = await window.electronAPI.printToPDF(filename, { pageSize: docPageSize });
                 if (res.success) {
                     onClose();
+<<<<<<< HEAD
                     return true;
                 } else if (res.reason !== 'canceled') {
                     toast.error(`Failed to save PDF: ${res.error}`);
                     return false;
                 }
                 return false;
+=======
+                } else if (res.reason !== 'canceled') {
+                    toast.error(`Failed to save PDF: ${res.error}`);
+                }
+>>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
             } else if (window.electronAPI.printDocument) {
                 const res = await window.electronAPI.printDocument({
                     deviceName: settings.printerName || '',
@@ -79,6 +89,7 @@ export default function PrintPreviewModal({ isOpen, onClose, data, CustomPDFTemp
                 if (res.success) {
                     toast.success(`Sent to printer${settings.printerName ? ` (${settings.printerName})` : ''}`);
                     onClose();
+<<<<<<< HEAD
                     return true;
                 } else {
                     toast.error(`Print failed: ${res.error}`);
@@ -88,6 +99,13 @@ export default function PrintPreviewModal({ isOpen, onClose, data, CustomPDFTemp
                 window.print();
                 onClose();
                 return true;
+=======
+                } else {
+                    toast.error(`Print failed: ${res.error}`);
+                }
+            } else {
+                window.print();
+>>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
             }
         } else {
             window.print();
@@ -112,10 +130,14 @@ export default function PrintPreviewModal({ isOpen, onClose, data, CustomPDFTemp
                 justConfirmed = true;
             }
 
+<<<<<<< HEAD
             const printSuccess = await doPhysicalPrint(activeData, forcePdf);
             if (printSuccess && (justConfirmed || confirmedData || onConfirmPrint)) {
                 triggerAfterPrint(activeData);
             }
+=======
+            await doPhysicalPrint(activeData, forcePdf);
+>>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
         } catch (err) {
             toast.error(`Print Error: ${err.message}`);
         } finally {

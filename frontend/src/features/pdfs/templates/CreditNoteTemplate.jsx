@@ -6,9 +6,16 @@
 
 import React from "react";
 import "../../../assets/styles/pdf-standard.css";
+<<<<<<< HEAD
 import bgCreditNote from "../../../assets/media/PDF templates/credit_note.jpg";
 import { amountWords } from "../../../utils/billingCalcEngine";
 
+=======
+import { amountWords } from "../../../utils/billingCalcEngine";
+import FallbackWatermarkSVG from "../../../assets/icons/b503ee48-1ece-4256-8ef5-72c1d9f0a8de.png";
+
+
+>>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
 const fmt = (n) => {
     const num = Number(n);
     if (!Number.isFinite(num)) return "₹ 0.00";
@@ -33,6 +40,7 @@ const safe = (v) => {
 /** Format a date string or ISO string to a compact Indian locale string. */
 const fmtDate = (d) => {
     if (!d) return "";
+<<<<<<< HEAD
     if (typeof d === "string") {
         const trimmed = d.trim();
         if (!trimmed || trimmed.toLowerCase() === "invalid date") return "";
@@ -71,13 +79,22 @@ const fmtDate = (d) => {
             return typeof d === "string" && d !== "Invalid Date" ? d : "";
         }
         const res = dt.toLocaleDateString("en-IN", {
+=======
+    try {
+        return new Date(d).toLocaleDateString("en-IN", {
+>>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
             day: "2-digit",
             month: "short",
             year: "numeric",
         });
+<<<<<<< HEAD
         return res === "Invalid Date" ? (typeof d === "string" ? d : "") : res;
     } catch {
         return typeof d === "string" ? d : "";
+=======
+    } catch {
+        return String(d);
+>>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
     }
 };
 
@@ -92,11 +109,16 @@ export default function CreditNoteTemplate({ data }) {
         theme = "gold",
     } = data;
 
+<<<<<<< HEAD
+=======
+    const watermarkSrc = shop.watermark_logo_url || FallbackWatermarkSVG;
+>>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
     const cnNo = creditNote.credit_note_no || "";
     const issueDate = creditNote.created_at ? fmtDate(creditNote.created_at) : fmtDate(new Date());
     const validUntil = creditNote.expires_at ? fmtDate(creditNote.expires_at) : "No Expiry";
     const status = creditNote.status || "open";
     const isCancelled = status === "cancelled" || data.isCancelled;
+<<<<<<< HEAD
 
     const sourceInv = creditNote.source_invoice_detail || {};
     const sourceInvoiceNo = creditNote.source_invoice_no || sourceInv.invoice_no || "";
@@ -105,6 +127,16 @@ export default function CreditNoteTemplate({ data }) {
     const usedAmount = safe(creditNote.used_amount);
     const remainingAmount = safe(creditNote.remaining_amount ?? (creditAmount - usedAmount));
 
+=======
+
+    const sourceInv = creditNote.source_invoice_detail || {};
+    const sourceInvoiceNo = creditNote.source_invoice_no || sourceInv.invoice_no || "";
+
+    const creditAmount = safe(creditNote.credit_amount);
+    const usedAmount = safe(creditNote.used_amount);
+    const remainingAmount = safe(creditNote.remaining_amount ?? (creditAmount - usedAmount));
+
+>>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
     const rate10gm = safe(rates?.rate10gm || sourceInv.metal_rate);
     const makingRate = safe(rates?.makingRate || sourceInv.making_rate);
     const rateLabel = theme?.toLowerCase() === "silver" ? "SILVER" : "GOLD";
@@ -193,14 +225,23 @@ export default function CreditNoteTemplate({ data }) {
     });
     const refRowStyle = { background: "#fff" };
 
+<<<<<<< HEAD
     const bgImage = bgCreditNote;
+=======
+>>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
     const amountInWords = creditNote.amountInWords || amountWords(remainingAmount > 0 ? remainingAmount : creditAmount);
 
     return (
         <div className="pdf-root">
+<<<<<<< HEAD
             {bgImage && String(bgImage).endsWith(".pdf") ? (
                 <embed
                     src={`${bgImage}#toolbar=0&navpanes=0&scrollbar=0&view=FitH`}
+=======
+            {watermarkSrc && String(watermarkSrc).endsWith(".pdf") ? (
+                <embed
+                    src={`${watermarkSrc}#toolbar=0&navpanes=0&scrollbar=0&view=FitH`}
+>>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
                     type="application/pdf"
                     aria-hidden="true"
                     style={{
@@ -216,7 +257,11 @@ export default function CreditNoteTemplate({ data }) {
                 />
             ) : (
                 <img
+<<<<<<< HEAD
                     src={bgImage}
+=======
+                    src={watermarkSrc}
+>>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
                     alt=""
                     aria-hidden="true"
                     style={{

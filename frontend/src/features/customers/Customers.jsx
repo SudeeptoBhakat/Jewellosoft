@@ -438,7 +438,11 @@ export default function Customers({ isActive = true }) {
                   }}
                 />
               </th>
+<<<<<<< HEAD
               <th className="col-hide-md">ID</th>
+=======
+              <th>ID</th>
+>>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
               <th>Name</th>
               <th>Phone</th>
               <th className="col-hide-lg">Email</th>
@@ -488,7 +492,11 @@ export default function Customers({ isActive = true }) {
                     }}
                   />
                 </td>
+<<<<<<< HEAD
                 <td className="col-hide-md" style={{ fontWeight: 600, color: 'var(--text-muted)', fontSize: 'var(--text-sm)' }}>{c.customer_code}</td>
+=======
+                <td style={{ fontWeight: 600, color: 'var(--text-muted)', fontSize: 'var(--text-sm)' }}>{c.customer_code}</td>
+>>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
                 <td style={{ fontWeight: 600 }}>
                   <div className="flex items-center gap-3">
                     <div style={{ width: 30, height: 30, borderRadius: 8, background: 'var(--color-primary-muted)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.7rem', fontWeight: 700, color: 'var(--color-primary)', flexShrink: 0 }}>

@@ -1,5 +1,6 @@
 from rest_framework import serializers
 from .models import Shop, Karigar
+<<<<<<< HEAD
 from .validators import (
     validate_mobile_number,
     validate_owner_name,
@@ -7,6 +8,8 @@ from .validators import (
     validate_shop_name,
 )
 
+=======
+>>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
 
 class ShopSerializer(serializers.ModelSerializer):
     class Meta:
@@ -20,6 +23,7 @@ class ShopSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['id', 'supabase_email', 'watermark_logo']
 
+<<<<<<< HEAD
     def _validate_with(self, fn, value):
         try:
             return fn(value)
@@ -44,6 +48,8 @@ class ShopSerializer(serializers.ModelSerializer):
             return self._validate_with(validate_registration_email, value)
         return None
 
+=======
+>>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
 
 class KarigarSerializer(serializers.ModelSerializer):
     class Meta:

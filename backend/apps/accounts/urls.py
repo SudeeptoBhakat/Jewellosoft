@@ -4,7 +4,11 @@ from .views import (
     ShopCurrentView, AuthMeView, LicenseStatusView, LicenseActivateView,
     OfflineLoginView, WatermarkUploadView, ResetDataView, ResetNumberingView,
     NumberingSettingsView, LoginView, RegisterView, VerifyAdminPasswordView,
+<<<<<<< HEAD
     CustomTokenRefreshView, KarigarViewSet
+=======
+    KarigarViewSet
+>>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
 )
 
 router = DefaultRouter()
