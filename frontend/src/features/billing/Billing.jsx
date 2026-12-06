@@ -1509,16 +1509,12 @@ export default function Billing({ tabId, isActive }) {
               <button
                 type="button"
                 className={`doc-type-toggle__btn doc-type-toggle__btn--invoice${billType === 'Invoice' ? ' doc-type-toggle__btn--active' : ''}`}
-<<<<<<< HEAD
                 onClick={() => {
                   setBillType('Invoice');
                   setAdvance('');
                   setUseOldWeight(false);
                   setOldWeight('');
                 }}
-=======
-                onClick={() => { setBillType('Invoice'); setAdvance(''); }}
->>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
               >
                 <i className="fa-solid fa-file-invoice"></i> Invoice
               </button>

@@ -9,15 +9,12 @@ from rest_framework import status, viewsets
 from django.shortcuts import get_object_or_404
 from .models import Shop, SyncQueue, Karigar
 from .serializers import ShopSerializer, KarigarSerializer
-<<<<<<< HEAD
 from .validators import (
     validate_mobile_number,
     validate_owner_name,
     validate_registration_email,
     validate_shop_name,
 )
-=======
->>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
 from .crypto import LicenseManager
 from datetime import timedelta
 from django.contrib.auth import authenticate
@@ -40,15 +37,11 @@ class ShopCurrentView(APIView):
     PATCH: Update Settings/Business info and add to SyncQueue for backup.
     """
     def get(self, request):
-<<<<<<< HEAD
         user = getattr(request, 'user', None)
         if not user or not user.is_authenticated:
             return Response({"detail": "Authentication credentials were not provided."}, status=status.HTTP_401_UNAUTHORIZED)
 
         shop = getattr(request, 'shop', None)
-=======
-        shop = request.shop or Shop.objects.first()
->>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
         if not shop:
             shop = (Shop.objects.filter(user=user).first()
                     or Shop.objects.filter(email__iexact=user.email).first()
@@ -60,15 +53,11 @@ class ShopCurrentView(APIView):
         return Response(serializer.data)
 
     def patch(self, request):
-<<<<<<< HEAD
         user = getattr(request, 'user', None)
         if not user or not user.is_authenticated:
             return Response({"detail": "Authentication credentials were not provided."}, status=status.HTTP_401_UNAUTHORIZED)
 
         shop = getattr(request, 'shop', None)
-=======
-        shop = request.shop or Shop.objects.first()
->>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
         if not shop:
             shop = (Shop.objects.filter(user=user).first()
                     or Shop.objects.filter(email__iexact=user.email).first()
@@ -99,7 +88,6 @@ class AuthMeView(APIView):
     Returns the currently active identity for the authenticated user.
     """
     def get(self, request):
-<<<<<<< HEAD
         user = getattr(request, 'user', None)
         if not user or not user.is_authenticated:
             return Response({"detail": "Authentication credentials were not provided or have expired."},
@@ -113,15 +101,6 @@ class AuthMeView(APIView):
             if shop and shop.user != user:
                 shop.user = user
                 shop.save(update_fields=['user'])
-
-=======
-        email = None
-        if request.supabase_user:
-            email = request.supabase_user.get("email")
-        if not email:
-            shop = request.shop or Shop.objects.first()
-            email = shop.supabase_email if shop else None
->>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
         user_data = {
             "id": user.id,
             "local_id": user.id,

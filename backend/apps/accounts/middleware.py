@@ -28,24 +28,7 @@ class SupabaseAuthMiddleware:
     def __call__(self, request):
         request.user = getattr(request, 'user', None) or AnonymousUser()
         request.shop = None
-<<<<<<< HEAD
         request.supabase_user = None
-=======
-        from apps.accounts.models import Shop
-        if request.supabase_user:
-            user_id = request.supabase_user.get('id')
-            email = request.supabase_user.get('email')
-            shop = None
-            if user_id:
-                shop = Shop.objects.filter(supabase_user_id=user_id).first()
-            if not shop and email:
-                shop = Shop.objects.filter(supabase_email__iexact=email).first()
-            if not shop:
-                shop = Shop.objects.first()
-            request.shop = shop
-        else:
-            request.shop = Shop.objects.first()
->>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
 
         auth_header = request.META.get('HTTP_AUTHORIZATION', '')
         token = None
@@ -202,12 +185,3 @@ class SupabaseAuthMiddleware:
             }
         except Exception:
             return None
-<<<<<<< HEAD
-=======
-        except jwt.InvalidSignatureError:
-            logger.warning('[SupabaseAuth] JWT signature verification failed.')
-            return None
-        except Exception as exc:
-            logger.warning(f'[SupabaseAuth] JWT decode error: {exc}')
-            return None
->>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb

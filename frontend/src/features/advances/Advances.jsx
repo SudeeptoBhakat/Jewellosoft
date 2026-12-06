@@ -6,12 +6,7 @@ import ExportButton from '../../components/elements/ExportButton';
 import useTabRefresh from '../../hooks/useTabRefresh';
 import { shortNo } from '../../utils/formatters';
 import { getBillPrinterSettings } from '../../utils/labelPrinter';
-<<<<<<< HEAD
-import FallbackWatermarkSVG from "../../assets/media/svg.svg";
-=======
 import FallbackWatermarkSVG from "../../assets/icons/b503ee48-1ece-4256-8ef5-72c1d9f0a8de.png";
-
->>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 function extractList(payload) {
@@ -501,16 +496,11 @@ function ReceiptsTab({ shopInfo, isActive = true }) {
           <p style={{ margin: '8px 0 0', fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)' }}>Use "Record Advance" to log booking deposits against customer orders.</p>
         </div>
       ) : (
-<<<<<<< HEAD
         <div className="table-responsive data-table-wrapper" style={{ border: '1px solid var(--border-primary)', borderRadius: 'var(--radius-md)', background: 'var(--bg-card)' }}>
-=======
-        <div className="table-responsive" style={{ border: '1px solid var(--border-primary)', borderRadius: 'var(--radius-md)', background: 'var(--bg-card)' }}>
->>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
           <table className="table" style={{ margin: 0 }}>
             <thead>
               <tr>
                 <th style={{ width: '13%' }}>Receipt No</th>
-<<<<<<< HEAD
                 <th className="col-hide-sm" style={{ width: '14%' }}>Order Ref</th>
                 <th style={{ width: '20%' }}>Customer</th>
                 <th style={{ width: '14%', textAlign: 'right' }}>Amount (₹)</th>
@@ -518,15 +508,6 @@ function ReceiptsTab({ shopInfo, isActive = true }) {
                 <th className="col-hide-sm" style={{ width: '9%' }}>Type</th>
                 <th className="col-hide-lg" style={{ width: '9%' }}>Status</th>
                 <th className="col-hide-md" style={{ width: '12%' }}>Date & Time</th>
-=======
-                <th style={{ width: '14%' }}>Order Ref</th>
-                <th style={{ width: '20%' }}>Customer</th>
-                <th style={{ width: '14%', textAlign: 'right' }}>Amount (₹)</th>
-                <th style={{ width: '11%' }}>Payment Mode</th>
-                <th style={{ width: '9%' }}>Type</th>
-                <th style={{ width: '9%' }}>Status</th>
-                <th style={{ width: '12%' }}>Date & Time</th>
->>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
                 <th style={{ width: '8%', textAlign: 'center' }}>Actions</th>
               </tr>
             </thead>
@@ -558,11 +539,7 @@ function ReceiptsTab({ shopInfo, isActive = true }) {
                       </div>
                     </td>
 
-<<<<<<< HEAD
                     <td className="col-hide-sm">
-=======
-                    <td>
->>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
                       {adv.order_detail?.order_no ? (
                         <div>
                           <span style={{ fontWeight: 600, color: 'var(--text-primary)', fontSize: 'var(--text-sm)' }}>
@@ -604,11 +581,7 @@ function ReceiptsTab({ shopInfo, isActive = true }) {
                       )}
                     </td>
 
-<<<<<<< HEAD
                     <td className="col-hide-md">
-=======
-                    <td>
->>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
                       <PaymentModeBadge mode={adv.payment_mode} />
                       {adv.reference_number && (
                         <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontFamily: 'monospace', marginTop: 2 }}>
@@ -617,11 +590,7 @@ function ReceiptsTab({ shopInfo, isActive = true }) {
                       )}
                     </td>
 
-<<<<<<< HEAD
                     <td className="col-hide-sm">
-=======
-                    <td>
->>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
                       <span style={{
                         fontSize: '0.68rem',
                         fontWeight: 700,
@@ -638,21 +607,13 @@ function ReceiptsTab({ shopInfo, isActive = true }) {
                       </span>
                     </td>
 
-<<<<<<< HEAD
                     <td className="col-hide-lg">
-=======
-                    <td>
->>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
                       <span style={{ fontSize: '0.7rem', fontWeight: 600, padding: '2px 7px', borderRadius: 4, background: sb.bg, color: sb.color }}>
                         {sb.label}
                       </span>
                     </td>
 
-<<<<<<< HEAD
                     <td className="col-hide-md">
-=======
-                    <td>
->>>>>>> 440271d24b871773b4b442a48eb0e12893cebbbb
                       <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-primary)', fontWeight: 500 }}>
                         {fmtDate(adv.payment_date)}
                       </div>
