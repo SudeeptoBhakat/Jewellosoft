@@ -41,10 +41,10 @@ jobs:
         shell: pwsh
         run: |
           $config = @{
-            SUPABASE_URL             = "${{ secrets.SUPABASE_URL }}"
-            SUPABASE_ANON_KEY        = "${{ secrets.SUPABASE_ANON_KEY }}"
-            SUPABASE_SERVICE_ROLE_KEY = "${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}"
-            SUPABASE_JWT_SECRET      = "${{ secrets.SUPABASE_JWT_SECRET }}"
+            SUPABASE_URL       = "${{ secrets.SUPABASE_URL }}"
+            SUPABASE_ANON_KEY  = "${{ secrets.SUPABASE_ANON_KEY }}"
+            EDGE_FUNCTIONS_URL = "${{ secrets.EDGE_FUNCTIONS_URL }}"
+            LICENSE_PUBLIC_KEY = "${{ secrets.LICENSE_PUBLIC_KEY }}"
           } | ConvertTo-Json -Depth 1
           $config | Out-File -FilePath "config.json" -Encoding utf8
 

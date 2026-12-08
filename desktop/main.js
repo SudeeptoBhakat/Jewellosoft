@@ -191,8 +191,8 @@ function logSystemInfo() {
 
 function createSplash() {
   splashWindow = new BrowserWindow({
-    width: 420,
-    height: 320,
+    width: 480,
+    height: 380,
     frame: false,
     transparent: true,
     alwaysOnTop: true,
@@ -206,19 +206,21 @@ function createSplash() {
 
   const splashPath = path.join(__dirname, 'splash.html');
   if (fs.existsSync(splashPath)) {
-    splashWindow.loadFile(splashPath);
+    splashWindow.loadFile(splashPath, {
+      query: { version: app.getVersion() }
+    });
   } else {
     // Inline fallback if splash.html not bundled
     splashWindow.loadURL(`data:text/html;charset=utf-8,
       <html>
       <body style="margin:0;display:flex;align-items:center;justify-content:center;height:100vh;
-        background:linear-gradient(135deg,#0f172a 0%,#1e293b 100%);font-family:Segoe UI,sans-serif;
-        border-radius:16px;overflow:hidden;-webkit-app-region:drag;">
-        <div style="text-align:center;color:white;">
-          <div style="font-size:28px;font-weight:700;letter-spacing:1px;margin-bottom:12px;">JewelloSoft</div>
-          <div style="font-size:13px;color:#94a3b8;">Starting services...</div>
-          <div style="margin-top:20px;width:40px;height:40px;border:3px solid #334155;border-top-color:#3b82f6;
-            border-radius:50%;animation:spin 0.8s linear infinite;margin-left:auto;margin-right:auto;"></div>
+        background:linear-gradient(165deg,#141414 0%,#080808 100%);font-family:Segoe UI,sans-serif;
+        border-radius:16px;border:1px solid rgba(201,168,76,0.24);overflow:hidden;-webkit-app-region:drag;">
+        <div style="text-align:center;color:#f8f6f0;">
+          <div style="font-size:28px;font-weight:700;letter-spacing:1.2px;color:#D4AF37;margin-bottom:8px;">JewelloSoft</div>
+          <div style="font-size:12px;color:#9ca3af;margin-bottom:20px;">Starting services...</div>
+          <div style="width:36px;height:36px;border:3px solid rgba(201,168,76,0.2);border-top-color:#D4AF37;
+            border-radius:50%;animation:spin 0.8s linear infinite;margin:0 auto;"></div>
         </div>
       </body>
       <style>@keyframes spin{to{transform:rotate(360deg)}}</style>
@@ -227,6 +229,15 @@ function createSplash() {
   }
 
   splashWindow.center();
+}
+
+function updateSplashStatus(message, percent) {
+  if (!splashWindow || splashWindow.isDestroyed()) return;
+  const safeMsg = JSON.stringify(String(message || ''));
+  const safePct = typeof percent === 'number' ? Math.max(0, Math.min(100, percent)) : 'null';
+  splashWindow.webContents
+    .executeJavaScript(`if (window.updateSplashStatus) window.updateSplashStatus(${safeMsg}, ${safePct});`)
+    .catch(() => {});
 }
 
 function closeSplash() {
@@ -262,10 +273,13 @@ function waitForBackend(port, retries = 30) {
     let attempt = 0;
     const check = () => {
       attempt++;
+      const progress = Math.min(78, 35 + attempt * 4);
+      updateSplashStatus('Connecting to local services…', progress);
       log(`Health check attempt ${attempt}/${retries + attempt - 1} → http://127.0.0.1:${port}/api/health/`);
       http.get(`http://127.0.0.1:${port}/api/health/`, (res) => {
         if (res.statusCode === 200) {
           log(`Backend health check PASSED (status 200)`);
+          updateSplashStatus('Services ready. Loading workspace…', 85);
           resolve();
         } else {
           log(`Backend health check returned status ${res.statusCode}`);
@@ -440,6 +454,7 @@ function createWindow() {
   mainWindow.loadFile(indexPath);
 
   mainWindow.once('ready-to-show', () => {
+    updateSplashStatus('Ready', 100);
     closeSplash();
     mainWindow.maximize();
     mainWindow.show();
@@ -659,9 +674,11 @@ app.on('ready', async () => {
   purgeOldLogs();
 
   createSplash();
+  updateSplashStatus('Starting local database & server…', 25);
 
   try {
     await startDjango();
+    updateSplashStatus('Preparing application window…', 92);
     createWindow();
 
     // Configure About Panel details

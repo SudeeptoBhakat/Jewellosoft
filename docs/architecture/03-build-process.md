@@ -1,63 +1,39 @@
-# The Build Process
+# Build Process (Windows)
 
-Packaging JewelloSoft into a single, distributable Windows executable (`.exe` installer) is a multi-step process. We must compile the backend, compile the frontend, and finally package everything together using Electron Builder.
+Packaging JewelloSoft creates a single Windows installer (`JewelloSoft.Setup.<version>.exe`).
 
-## Step 1: Compiling the Backend (PyInstaller)
+## Step 1: Build Frontend
 
-We use PyInstaller to freeze the Python environment, Django, and all dependencies into a standalone executable.
+```powershell
+cd frontend
+npm run build
+```
 
-1. Open a terminal as Administrator.
-2. Navigate to the `backend` directory and activate the virtual environment.
-   ```bash
-   cd backend
-   source .venv/Scripts/activate
+This creates `frontend/dist/`.
+
+## Step 2: Encrypt Config and Build Backend
+
+1. Make sure `backend/config.json` has **only** client-safe values (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `EDGE_FUNCTIONS_URL`, `LICENSE_PUBLIC_KEY`). Leave `SUPABASE_SERVICE_ROLE_KEY` and `SUPABASE_JWT_SECRET` empty.
+2. Encrypt the config and embed the key inside `backend/config/_embedded_key.py`:
+   ```powershell
+   cd ..\backend
+   .\.venv\Scripts\python.exe encrypt_config.py
    ```
-3. Run the custom build script.
-   ```bash
-   python build_backend.py
+3. Build `backend.exe`:
+   ```powershell
+   .\.venv\Scripts\python.exe build_backend.py
    ```
-   *Alternatively, if running PyInstaller manually, ensure you use the `.spec` file so all hidden imports (like `apps.accounts.middleware`) are included:*
-   ```bash
-   pyinstaller backend.spec --clean
-   ```
-4. **Verification**: After a successful build, you will find `backend.exe` inside the `backend/dist/` folder.
 
-## Step 2: Compiling the Frontend (Vite)
+Output: `backend/dist/backend/backend.exe`. The script automatically strips any accidental `db.sqlite3`, `.config_key`, `config.json`, or `license.key` from `backend/dist/backend/`.
 
-The React code needs to be transpiled into raw HTML/JS/CSS that Electron can serve natively.
+## Step 3: Verify and Package Desktop Installer
 
-1. Navigate to the `frontend` directory.
-   ```bash
-   cd frontend
-   ```
-2. Run the Vite build command.
-   ```bash
-   npm run build
-   ```
-3. **Verification**: This generates a `dist/` folder inside `frontend`. These are the static files Electron will load.
+Run the prebuild security check and build the NSIS installer:
 
-## Step 3: Packaging with Electron Builder
+```powershell
+cd ..\desktop
+node check_backend.js
+npm run build
+```
 
-Now we bring the compiled backend and compiled frontend into the Electron wrapper to generate the final installer.
-
-1. Navigate to the `desktop` directory.
-   ```bash
-   cd desktop
-   ```
-2. Ensure `package.json` is correctly configured. The `build` configuration must explicitly copy the `backend.exe` and the `frontend/dist` folders into the final app package.
-   Example snippet from `package.json`:
-   ```json
-   "extraResources": [
-     {
-       "from": "../backend/dist/backend.exe",
-       "to": "backend.exe"
-     }
-   ]
-   ```
-3. Run the Electron Builder command.
-   ```bash
-   npm run dist
-   ```
-   *(or `npm run build` depending on the exact script defined in package.json)*
-
-4. **Final Output**: Electron Builder will generate a Setup executable (e.g., `JewelloSoft.Setup.1.0.0.exe`) in the `desktop/dist/` folder. This is the file you distribute to clients.
+`desktop/package.json` bundles `../backend/dist/backend` and `../frontend/dist` into `extraResources` and outputs `desktop/dist/JewelloSoft.Setup.3.3.0.exe`.

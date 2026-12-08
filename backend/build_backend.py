@@ -1,5 +1,6 @@
 import os
 import sys
+import tempfile
 from pathlib import Path
 import shutil
 import site
@@ -13,6 +14,8 @@ BUILD_DIR   = BACKEND_DIR / "build"
 
 os.environ['PYTHONPATH'] = str(BACKEND_DIR) + os.pathsep + os.environ.get('PYTHONPATH', '')
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings.base')
+# Prevent hook-django.py from collecting the developer's local db.sqlite3
+os.environ.setdefault('JEWELLOSOFT_DATA_PATH', str(Path(tempfile.gettempdir()) / 'jewellosoft_build_data'))
 
 
 import django
@@ -30,6 +33,8 @@ HIDDEN_IMPORTS = [
     'sqlite3',
     'django.db.backends.sqlite3',
     'config',
+    'config.loader',
+    'config._embedded_key',
     'config.settings',
     'config.settings.base',
     'config.urls',
@@ -138,17 +143,16 @@ if templates_dir.exists():
     DATAS.append((str(templates_dir), "templates"))
 
 config_enc_path = BACKEND_DIR / "config.json.enc"
-config_key_path = BACKEND_DIR / ".config_key"
-config_plain_path = BACKEND_DIR / "config.json"
-if config_enc_path.exists():
-    DATAS.append((str(config_enc_path), "."))
-    print(f"  [OK] Bundling ENCRYPTED config: {config_enc_path}")
-    if config_key_path.exists():
-        DATAS.append((str(config_key_path), "."))
-        print(f"  [OK] Bundling ENCRYPTION KEY: {config_key_path}")
-elif config_plain_path.exists():
-    DATAS.append((str(config_plain_path), "."))
-    print(f"  [WARN] Bundling PLAIN config (dev mode): {config_plain_path}")
+embedded_key_path = BACKEND_DIR / "config" / "_embedded_key.py"
+if not config_enc_path.exists():
+    print("ERROR: config.json.enc not found! Run `python encrypt_config.py` before building.")
+    sys.exit(1)
+if not embedded_key_path.exists() and not os.environ.get("CONFIG_ENCRYPTION_KEY"):
+    print("ERROR: Neither config/_embedded_key.py nor CONFIG_ENCRYPTION_KEY is present.")
+    sys.exit(1)
+
+DATAS.append((str(config_enc_path), "."))
+print(f"  [OK] Bundling ENCRYPTED config: {config_enc_path}")
 
 DATAS.extend(collect_data_files('django', include_py_files=False))
 DATAS.extend(collect_data_files('rest_framework', include_py_files=False))
@@ -166,6 +170,9 @@ cmd = [
     '--noconfirm',
     '--clean',
     '--console',
+    f'--distpath={DIST_DIR}',
+    f'--workpath={BUILD_DIR}',
+    f'--specpath={BACKEND_DIR}',
 ]
 
 
@@ -188,6 +195,23 @@ PyInstaller.__main__.run(cmd)
 exe_path = DIST_DIR / "backend" / "backend.exe"
 
 if exe_path.exists():
+    # Post-build security hygiene: ensure no dev DB, plain config, or key file leaked into dist
+    dist_backend = DIST_DIR / "backend"
+    for forbidden_rel in (
+        "_internal/db.sqlite3",
+        "_internal/.config_key",
+        "_internal/config.json",
+        "_internal/license.key",
+        "db.sqlite3",
+        ".config_key",
+        "config.json",
+        "license.key",
+    ):
+        fp = dist_backend / forbidden_rel
+        if fp.exists():
+            fp.unlink()
+            print(f"  [CLEANED] Removed forbidden artifact: {fp}")
+
     size_mb = exe_path.stat().st_size / (1024 * 1024)
 
     print("\n" + "=" * 60)

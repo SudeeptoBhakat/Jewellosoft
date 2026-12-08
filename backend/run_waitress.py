@@ -106,23 +106,6 @@ except Exception as e:
     log_error(f"Shop seeding failed (non-critical): {e}")
 
 try:
-    from django.contrib.auth import get_user_model
-    User = get_user_model()
-    if not User.objects.filter(is_superuser=True).exists():
-        log("Creating default admin user...")
-        User.objects.create_superuser(
-            username='admin',
-            email='admin@jewellosoft.local',
-            password='admin123'
-        )
-        log("Default admin created (admin / admin123)")
-    else:
-        log("Admin user already exists")
-except Exception as e:
-    log_error(f"Admin user creation failed (non-critical): {e}")
-
-
-try:
     from waitress import serve
     from config.wsgi import application
     from apps.core.background_sync import start_background_sync

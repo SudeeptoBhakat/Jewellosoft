@@ -112,3 +112,7 @@ website/**/build/
 website/**/.env
 website/**/.env.*
 !website/**/.env.example
+
+# Auto-generated build-time encryption key module
+backend/config/_embedded_key.py
+**/.django_secret_key

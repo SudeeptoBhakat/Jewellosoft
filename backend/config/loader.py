@@ -45,11 +45,16 @@ def _try_load_encrypted(config_path):
         logger.warning("cryptography package not installed — cannot decrypt config")
         return None
 
-    # The encryption key is embedded at build time via environment variable
-    # For development, fall back to plain config.json instead
+    # The encryption key is embedded at build time via config._embedded_key or env var
     key = os.environ.get("CONFIG_ENCRYPTION_KEY")
     if not key:
-        # Try a hardcoded key file that might sit alongside the encrypted config
+        try:
+            from config._embedded_key import CONFIG_ENCRYPTION_KEY as embedded_key
+            key = (embedded_key or "").strip()
+        except ImportError:
+            key = ""
+    if not key:
+        # Dev-only fallback if a local .config_key file exists
         key_file = config_path.parent / ".config_key"
         if key_file.exists():
             key = key_file.read_text(encoding="utf-8").strip()
@@ -122,5 +127,14 @@ def load_config():
         msg = f"CRITICAL: Missing required configuration keys in config.json: {', '.join(missing_keys)}"
         logger.error(msg)
         raise ValueError(msg)
+
+    if getattr(sys, 'frozen', False):
+        for forbidden_key in (
+            "SUPABASE_SERVICE_ROLE_KEY",
+            "SUPABASE_JWT_SECRET",
+            "ALLOW_SERVICE_ROLE",
+            "CONFIG_ENCRYPTION_KEY",
+        ):
+            config.pop(forbidden_key, None)
 
     return config

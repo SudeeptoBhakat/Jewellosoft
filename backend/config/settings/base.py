@@ -1,4 +1,5 @@
 import os
+import secrets
 from pathlib import Path
 from datetime import timedelta
 import sys
@@ -12,6 +13,7 @@ from config.loader import load_config
 APP_CONFIG = load_config()
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
+IS_FROZEN = getattr(sys, 'frozen', False)
 
 # Support dynamic user data path for Electron packaging
 USER_DATA_PATH = os.environ.get('JEWELLOSOFT_DATA_PATH')
@@ -21,9 +23,30 @@ if USER_DATA_PATH:
 else:
     USER_DATA_DIR = BASE_DIR
 
-SECRET_KEY = os.getenv('DJANGO_SECRET_KEY', 'unsafe-fallback-key-replace-in-prod')
-DEBUG = True
-ALLOWED_HOSTS = ['*']
+
+def _get_or_create_secret_key():
+    """Return DJANGO_SECRET_KEY from env, or a per-install random key stored in USER_DATA_DIR."""
+    env_key = os.getenv('DJANGO_SECRET_KEY', '').strip()
+    if env_key:
+        return env_key
+    secret_file = USER_DATA_DIR / '.django_secret_key'
+    if secret_file.exists():
+        stored = secret_file.read_text(encoding='utf-8').strip()
+        if len(stored) >= 32:
+            return stored
+    generated = secrets.token_urlsafe(50)
+    try:
+        secret_file.write_text(generated, encoding='utf-8')
+    except OSError:
+        pass
+    return generated
+
+
+SECRET_KEY = _get_or_create_secret_key()
+DEBUG = os.getenv('DJANGO_DEBUG', 'false' if IS_FROZEN else 'true').lower() in ('1', 'true', 'yes')
+ALLOWED_HOSTS = [
+    h.strip() for h in os.getenv('DJANGO_ALLOWED_HOSTS', '127.0.0.1,localhost').split(',') if h.strip()
+]
 
 # ── Supabase Config (client-safe values only) ────────────────────────
 SUPABASE_URL = APP_CONFIG.get("SUPABASE_URL")
@@ -37,9 +60,9 @@ LICENSE_PUBLIC_KEY = APP_CONFIG.get("LICENSE_PUBLIC_KEY", "")
 
 # The following are DEVELOPER-ONLY and must never be present in a shipped
 # build. Cloud privilege now lives exclusively in the activate edge function.
-SUPABASE_SERVICE_ROLE_KEY = APP_CONFIG.get("SUPABASE_SERVICE_ROLE_KEY", "")
-SUPABASE_JWT_SECRET = APP_CONFIG.get("SUPABASE_JWT_SECRET", "")
-ALLOW_SERVICE_ROLE = bool(APP_CONFIG.get("ALLOW_SERVICE_ROLE", False))
+SUPABASE_SERVICE_ROLE_KEY = "" if IS_FROZEN else APP_CONFIG.get("SUPABASE_SERVICE_ROLE_KEY", "")
+SUPABASE_JWT_SECRET = "" if IS_FROZEN else APP_CONFIG.get("SUPABASE_JWT_SECRET", "")
+ALLOW_SERVICE_ROLE = False if IS_FROZEN else bool(APP_CONFIG.get("ALLOW_SERVICE_ROLE", False))
 
 INSTALLED_APPS = [
     'django.contrib.admin',
@@ -164,7 +187,14 @@ SIMPLE_JWT = {
 }
 
 # ── CORS Config ──────────────────────────────────────────────────────
-CORS_ALLOW_ALL_ORIGINS = True
+CORS_ALLOW_ALL_ORIGINS = False
+CORS_ALLOWED_ORIGIN_REGEXES = [
+    r'^http://localhost(:\d+)?$',
+    r'^http://127\.0\.0\.1(:\d+)?$',
+    r'^app://.*$',
+    r'^file://.*$',
+    r'^null$',
+]
 CORS_ALLOW_HEADERS = [
     'accept',
     'accept-encoding',
