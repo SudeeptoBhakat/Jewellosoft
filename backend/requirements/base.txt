@@ -12,7 +12,7 @@ sqlparse>=0.5.5
 waitress>=3.0.2
 
 # Encryption (config & license management)
-cryptography>=50.0.2
+cryptography>=51.0.1
 
 PyJWT>=2.15.1
 requests>=2.34.2
