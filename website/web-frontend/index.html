@@ -1,18 +1,68 @@
-<!doctype html>
-<html lang="en" data-theme="theme-dark">
+﻿<!doctype html>
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/png" href="website\web-frontend\src\assets\logo.png" />
+    <link rel="icon" type="image/png" href="/logo.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>JewelloSoft — Jewellery Billing Software</title>
+    <meta name="description" content="Offline-first jewellery billing and inventory software for Windows — GST invoices, making charges, stock tracking, and customer ledgers. No internet required." />
+    <meta name="keywords" content="jewellery billing software, jewellery shop software, gold billing software, GST invoice software for jewellers, jewellery inventory software, offline billing software, jewellery ERP, gold rate software, customer ledger software, JewelloSoft" />
+    <meta name="author" content="Sudeepta Bhakat" />
+    <meta name="robots" content="index, follow, max-image-preview:large" />
+    <link rel="canonical" href="https://jewellosoft.netlify.app/" />
+    <link rel="sitemap" type="application/xml" href="/sitemap.xml" />
+    <!-- Google Analytics 4: paste your G-XXXXXXXXXX ID here or set VITE_GA_MEASUREMENT_ID in .env -->
+    <meta name="ga-measurement-id" content="" />
+    <meta name="theme-color" content="#faf8f4" />
+    <meta name="color-scheme" content="light" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="JewelloSoft" />
+    <meta property="og:url" content="https://jewellosoft.netlify.app/" />
+    <meta property="og:title" content="JewelloSoft - Offline Jewellery Billing Software" />
+    <meta property="og:description" content="Built for jewellers: weight-based billing, GST, making charges, inventory, and customer ledgers. Works 100% offline on Windows." />
+    <meta property="og:image" content="https://jewellosoft.netlify.app/logo.png" />
+    <meta property="og:image:alt" content="JewelloSoft logo" />
+    <meta property="og:locale" content="en_IN" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="JewelloSoft - Offline Jewellery Billing Software" />
+    <meta name="twitter:description" content="Weight-based billing, GST invoices, inventory, and customer ledgers for jewellery shops. Works offline on Windows." />
+    <meta name="twitter:image" content="https://jewellosoft.netlify.app/logo.png" />
+    <title>JewelloSoft Offline Jewellery Billing Software</title>
 
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" />
-    <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,600;0,700;0,900;1,400;1,700&family=Poppins:wght@300;400;500;600&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" />
+    <link rel="preconnect" href="https://www.googletagmanager.com" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&family=Lora:wght@600;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.7.2/css/all.min.css" />
+
+    <!-- Structured data for search engines -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "JewelloSoft",
+        "alternateName": "JewelloSoft Community Edition",
+        "applicationCategory": "BusinessApplication",
+        "operatingSystem": "Windows 10, Windows 11",
+        "description": "Offline-first jewellery billing and inventory software for Windows with GST invoices, making charges, stock tracking, customer ledgers, and daily metal rates.",
+        "url": "https://jewellosoft.netlify.app/",
+        "downloadUrl": "https://sourceforge.net/projects/jewellosoft/",
+        "image": "https://jewellosoft.netlify.app/logo.png",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "INR"
+        },
+        "publisher": {
+          "@type": "Person",
+          "name": "Sudeepta Bhakat",
+          "url": "https://www.linkedin.com/in/sudeeptobhakat/"
+        }
+      }
+    </script>
   </head>
-  <body class="theme-dark">
+  <body>
     <div id="root"></div>
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
     <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
     <script type="module" src="/src/main.jsx"></script>
   </body>

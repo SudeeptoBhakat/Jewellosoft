@@ -1,4 +1,4 @@
-import { useState } from 'react';
+﻿import { useState } from 'react';
 
 export default function DownloadModal({ isOpen, onClose, releaseInfo }) {
   const [downloading, setDownloading] = useState(false);
@@ -39,14 +39,12 @@ export default function DownloadModal({ isOpen, onClose, releaseInfo }) {
         tabIndex="-1"
         role="dialog"
         aria-modal="true"
+        aria-label="Download JewelloSoft"
       >
         <div className="modal-dialog modal-dialog-centered" onClick={(e) => e.stopPropagation()}>
           <div className="modal-content modal-premium">
             <div className="modal-header modal-premium-header">
-              <div>
-                <div className="modal-eyebrow">Ready to transform your business?</div>
-                <h5 className="modal-title">Download JewelloSoft</h5>
-              </div>
+              <h5 className="modal-title">Download JewelloSoft</h5>
               <button
                 type="button"
                 className="btn-close btn-close-modal"
@@ -57,10 +55,10 @@ export default function DownloadModal({ isOpen, onClose, releaseInfo }) {
             <div className="modal-body modal-premium-body">
               <div className="dl-version-info">
                 <span className="dl-version-badge" id="dlVersionBadge">
-                  {releaseInfo.version || 'v1.1.1'} — Latest Stable
+                  {releaseInfo.version || 'v1.1.1'} · Latest stable release
                 </span>
                 <span className="dl-size" id="dlVersionSize">
-                  {releaseInfo.size || '~118 MB'} · Windows 10/11
+                  {releaseInfo.size || '~118 MB'} · Windows 10 and 11
                 </span>
               </div>
 
@@ -72,7 +70,7 @@ export default function DownloadModal({ isOpen, onClose, releaseInfo }) {
                 id="winDownloadBtn"
                 onClick={handleWindowsDownload}
               >
-                <div className="dl-btn-icon"><i className="bi bi-windows"></i></div>
+                <div className="dl-btn-icon"><i className="fa-brands fa-windows"></i></div>
                 <div className="dl-btn-text">
                   <span className="dl-btn-title">
                     {downloading ? 'Starting download…' : 'Download for Windows'}
@@ -81,7 +79,7 @@ export default function DownloadModal({ isOpen, onClose, releaseInfo }) {
                     .exe installer · {releaseInfo.size || '~118 MB'}
                   </span>
                 </div>
-                <i className="bi bi-download dl-btn-arrow"></i>
+                <i className="fa-solid fa-download dl-btn-arrow"></i>
               </a>
 
               <a
@@ -91,19 +89,19 @@ export default function DownloadModal({ isOpen, onClose, releaseInfo }) {
                 className="dl-btn dl-btn-secondary"
                 id="releasePageBtn"
               >
-                <div className="dl-btn-icon"><i className="bi bi-github"></i></div>
+                <div className="dl-btn-icon"><i className="fa-brands fa-github"></i></div>
                 <div className="dl-btn-text">
                   <span className="dl-btn-title">View on GitHub</span>
-                  <span className="dl-btn-sub">Release notes, changelog &amp; all assets</span>
+                  <span className="dl-btn-sub">Release notes, changelog and all downloads</span>
                 </div>
-                <i className="bi bi-box-arrow-up-right dl-btn-arrow"></i>
+                <i className="fa-solid fa-arrow-up-right-from-square dl-btn-arrow"></i>
               </a>
 
               <div className="dl-btn dl-btn-disabled">
-                <div className="dl-btn-icon"><i className="bi bi-apple"></i></div>
+                <div className="dl-btn-icon"><i className="fa-brands fa-apple"></i></div>
                 <div className="dl-btn-text">
-                  <span className="dl-btn-title">Mac Version</span>
-                  <span className="dl-btn-sub">Coming Soon — Join waitlist below</span>
+                  <span className="dl-btn-title">Mac version</span>
+                  <span className="dl-btn-sub">Coming later. Leave your email to be notified.</span>
                 </div>
                 <span className="dl-coming-soon">Soon</span>
               </div>
@@ -111,24 +109,20 @@ export default function DownloadModal({ isOpen, onClose, releaseInfo }) {
               <div className="dl-mac-waitlist">
                 <input
                   type="email"
-                  className="dl-email-input"
-                  placeholder={macNotified ? "You're on the list!" : 'Enter email for Mac release notification'}
+                  className={`dl-email-input ${macError ? 'has-error' : ''}`}
+                  placeholder={macNotified ? 'You are on the list' : 'Enter your email for Mac updates'}
                   value={macEmail}
                   onChange={(e) => setMacEmail(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && handleMacWaitlist()}
-                  style={{ borderColor: macError ? '#e05252' : '' }}
                 />
-                <button
-                  type="button"
-                  className="dl-email-btn"
-                  onClick={handleMacWaitlist}
-                  style={macNotified ? { background: 'linear-gradient(135deg, #4caf7a, #2e7d52)' } : {}}
-                >
-                  {macNotified ? '✓ Noted!' : 'Notify Me'}
+                <button type="button" className="dl-email-btn" onClick={handleMacWaitlist}>
+                  {macNotified ? 'Added' : 'Notify me'}
                 </button>
               </div>
 
-              <p className="dl-disclaimer">Free forever plan included. No credit card required. Works fully offline.</p>
+              <p className="dl-disclaimer">
+                Free basic plan included. No credit card required. Works fully offline.
+              </p>
             </div>
           </div>
         </div>

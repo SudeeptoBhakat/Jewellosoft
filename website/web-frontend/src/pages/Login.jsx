@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+﻿import { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { loginUser } from '../services/api';
@@ -47,7 +47,7 @@ export default function Login() {
     <div className="min-vh-100 d-flex flex-column justify-content-center align-items-center px-3 py-5" style={{ background: 'var(--bg-primary)' }}>
       <div className="text-center mb-4">
         <Link to="/" className="text-decoration-none d-inline-flex align-items-center gap-2">
-          <img src="/logo.png" alt="JewelloSoft" style={{ width: '38px', height: 'auto' }} />
+          <img src="/logo.png" alt="" className="brand-logo" />
           <span className="brand-name fs-4">JewelloSoft</span>
         </Link>
       </div>
@@ -70,7 +70,7 @@ export default function Login() {
 
         {error && (
           <div className="alert alert-danger py-2 px-3 small rounded-3 mb-3 border-0" role="alert">
-            <i className="bi bi-exclamation-triangle-fill me-2"></i>
+            <i className="fa-solid fa-triangle-exclamation me-2"></i>
             {error}
           </div>
         )}
@@ -139,7 +139,7 @@ export default function Login() {
 
       <div className="text-center mt-4">
         <Link to="/" className="small text-decoration-none" style={{ color: 'var(--text-muted)' }}>
-          <i className="bi bi-arrow-left me-1"></i> Back to Home
+          <i className="fa-solid fa-arrow-left me-1"></i> Back to Home
         </Link>
       </div>
     </div>

@@ -1,35 +1,35 @@
-import { useState } from 'react';
+﻿import { useState } from 'react';
 
 const faqList = [
   {
     id: 'faq1',
-    q: 'Does JewelloSoft work without internet?',
-    a: 'Yes, absolutely. JewelloSoft is built offline-first. It runs entirely on your local machine with no internet connection required. You can bill customers, manage inventory, and generate reports 24/7 — even during network outages.'
+    q: 'Does it work offline?',
+    a: 'Yes. JewelloSoft runs fully offline on Windows.'
   },
   {
     id: 'faq2',
-    q: 'Can I customise my invoices?',
-    a: 'Yes. You can add your shop logo, choose from multiple layouts, show or hide specific charge fields (making charges, wastage, hallmarking), set custom terms & conditions, and export to a print-ready PDF.'
+    q: 'Can I customise invoices?',
+    a: 'Yes. Add your logo, choose charges and export PDFs.'
   },
   {
     id: 'faq3',
-    q: 'Is my business data safe?',
-    a: 'Completely safe. All data is stored in an encrypted local database on your computer. JewelloSoft has zero access to your records. No data is ever transmitted to any external server.'
+    q: 'Is my data safe?',
+    a: 'Yes. Your records stay on your computer.'
   },
   {
     id: 'faq4',
-    q: 'Is it suitable for small shops?',
-    a: "Yes. JewelloSoft's free Basic plan is designed specifically for single-counter jewellery shops. It has no complexity, no setup fees, and anyone can learn it in a single day regardless of technical background."
+    q: 'Is there a free plan?',
+    a: 'Yes. The basic plan is free for small shops.'
   },
   {
     id: 'faq5',
-    q: 'Does it support GST billing?',
-    a: 'Yes. JewelloSoft auto-calculates GST on gold, silver, and making charges as per Indian tax regulations. It also generates GST-compliant invoices and summary reports ready for your accountant.'
+    q: 'Does it support GST?',
+    a: 'Yes. GST is calculated automatically.'
   },
   {
     id: 'faq6',
-    q: 'What operating systems are supported?',
-    a: 'Currently JewelloSoft supports Windows 10 and Windows 11. A macOS version is under active development and will be released soon.'
+    q: 'Which Windows versions?',
+    a: 'Windows 10 and 11. macOS is coming later.'
   }
 ];
 
@@ -41,38 +41,36 @@ export default function FAQ() {
   };
 
   return (
-    <section className="section-faq alt-bg" id="faq">
+    <section id="faq" className="faq-section alt-bg">
       <div className="container">
-        <div className="text-center mb-section">
-          <div className="section-eyebrow">FAQ</div>
-          <h2 className="section-title">Frequently Asked Questions</h2>
-          <div className="gold-line-center"></div>
-        </div>
+        <div className="faq-layout">
+          <div className="faq-intro" data-reveal="">
+            <p className="section-kicker">FAQ</p>
+            <h2 className="section-title">Quick answers</h2>
+            <p className="section-body">A few things to know before you start.</p>
+            <a href="#feedback" className="text-link">
+              Still have a question? Contact us
+            </a>
+          </div>
 
-        <div className="row justify-content-center">
-          <div className="col-lg-8">
-            <div className="accordion faq-accordion" id="faqAccordion">
-              {faqList.map((item, idx) => {
-                const isOpen = openIndex === idx;
-                return (
-                  <div className="accordion-item faq-item" key={item.id}>
-                    <h2 className="accordion-header">
-                      <button
-                        className={`accordion-button faq-btn ${!isOpen ? 'collapsed' : ''}`}
-                        type="button"
-                        onClick={() => toggleFAQ(idx)}
-                        aria-expanded={isOpen}
-                      >
-                        {item.q}
-                      </button>
-                    </h2>
-                    <div className={`accordion-collapse collapse ${isOpen ? 'show' : ''}`}>
-                      <div className="accordion-body faq-body">{item.a}</div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+          <div className="faq-list" data-reveal="">
+            {faqList.map((item, idx) => {
+              const isOpen = openIndex === idx;
+              return (
+                <div className={`faq-item ${isOpen ? 'is-open' : ''}`} key={item.id}>
+                  <button
+                    type="button"
+                    className="faq-trigger"
+                    aria-expanded={isOpen}
+                    onClick={() => toggleFAQ(idx)}
+                  >
+                    <span>{item.q}</span>
+                    <i className="fa-solid fa-chevron-down faq-chevron" aria-hidden="true"></i>
+                  </button>
+                  {isOpen && <div className="faq-answer">{item.a}</div>}
+                </div>
+              );
+            })}
           </div>
         </div>
       </div>

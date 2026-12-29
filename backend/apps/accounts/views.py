@@ -1,4 +1,5 @@
-from django.db import transaction
+from django.db import transaction, connections
+import threading
 import requests
 import logging
 import json
@@ -29,6 +30,104 @@ logger = logging.getLogger('jewellosoft')
 supabase_url = (getattr(settings, 'SUPABASE_URL', '') or '').rstrip('/')
 anon_key = (getattr(settings, 'SUPABASE_ANON_KEY', '') or '').strip()
 service_key = (getattr(settings, 'SUPABASE_SERVICE_ROLE_KEY', '') or '').strip()
+
+
+def _run_in_bg(fn, *args, wait_timeout=None, **kwargs):
+    """Run a sync task in a daemon thread with clean DB connection cleanup."""
+    def _wrapper():
+        try:
+            fn(*args, **kwargs)
+        except Exception as exc:
+            logger.debug(f"[BackgroundSync] Task {getattr(fn, '__name__', fn)} error: {exc}")
+        finally:
+            connections.close_all()
+
+    thread = threading.Thread(target=_wrapper, daemon=True)
+    thread.start()
+    if wait_timeout is not None:
+        thread.join(timeout=wait_timeout)
+    return thread
+
+
+def sync_shop_to_supabase(shop, bearer_token=None):
+    """
+    Push local Shop profile fields to Supabase public.profiles.
+    Returns (ok: bool, error: str | None).
+    """
+    token = service_key or bearer_token
+    if not supabase_url or not token:
+        return False, "Supabase URL or auth token is not configured."
+    if not shop or not shop.supabase_user_id:
+        return False, "Shop is not linked to a Supabase user ID yet."
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    payload = {
+        'email': shop.email or shop.supabase_email or '',
+        'shop_name': shop.name or 'My Jewellery Shop',
+        'owner_name': shop.owner_name or '',
+        'mobile_number': shop.phone or '',
+        'updated_at': now_iso,
+    }
+    headers = {
+        'Authorization': f'Bearer {token}',
+        'apikey': service_key or anon_key,
+        'Content-Type': 'application/json',
+    }
+    url = f"{supabase_url}/rest/v1/profiles"
+
+    try:
+        patch_res = requests.patch(
+            f"{url}?id=eq.{shop.supabase_user_id}",
+            json=payload,
+            headers={**headers, 'Prefer': 'return=representation'},
+            timeout=8,
+        )
+        rows = patch_res.json() if patch_res.status_code == 200 else []
+        if patch_res.status_code in (200, 204) and (patch_res.status_code == 204 or rows):
+            return True, None
+
+        post_res = requests.post(
+            f"{url}?on_conflict=id",
+            json={**payload, 'id': shop.supabase_user_id},
+            headers={**headers, 'Prefer': 'resolution=merge-duplicates,return=representation'},
+            timeout=8,
+        )
+        if post_res.status_code in (200, 201, 204):
+            return True, None
+        return False, f"HTTP {post_res.status_code}: {post_res.text[:200]}"
+    except Exception as exc:
+        return False, str(exc)
+
+
+def process_sync_queue_item(queue_item_id, bearer_token=None):
+    """
+    Process a single SyncQueue entry and update its status.
+    Returns True if synced, False otherwise.
+    """
+    item = SyncQueue.objects.filter(id=queue_item_id).first()
+    if not item or item.status == 'synced':
+        return True
+
+    if item.model_name == 'Shop':
+        shop = Shop.objects.filter(id=item.object_id).first()
+        if not shop:
+            item.status = 'synced'
+            item.last_error = None
+            item.save(update_fields=['status', 'last_error', 'updated_at'])
+            return True
+
+        ok, err = sync_shop_to_supabase(shop, bearer_token=bearer_token)
+        item.attempts += 1
+        if ok:
+            item.status = 'synced'
+            item.last_error = None
+        else:
+            item.status = 'failed'
+            item.last_error = err
+        item.save(update_fields=['status', 'attempts', 'last_error', 'updated_at'])
+        return ok
+
+    return False
 
 
 class ShopCurrentView(APIView):
@@ -68,15 +167,20 @@ class ShopCurrentView(APIView):
             
         serializer = ShopSerializer(shop, data=request.data, partial=True, context={'request': request})
         if serializer.is_valid():
-            serializer.save()
-            
-            # Add to SyncQueue for background backup
-            SyncQueue.objects.create(
-                model_name='Shop',
-                object_id=shop.id,
-                action='update',
-                payload=serializer.data
-            )
+            with transaction.atomic():
+                serializer.save()
+                # First priority: save offline and enqueue for online backup
+                queue_item = SyncQueue.objects.create(
+                    model_name='Shop',
+                    object_id=str(shop.id),
+                    action='update',
+                    payload=serializer.data
+                )
+
+            # Simultaneously sync to Supabase in background without blocking offline save
+            auth_header = request.META.get('HTTP_AUTHORIZATION', '')
+            bearer_token = auth_header[7:].strip() if auth_header.startswith('Bearer ') else None
+            _run_in_bg(process_sync_queue_item, queue_item.id, bearer_token=bearer_token, wait_timeout=1.5)
             return Response(serializer.data)
             
         logger.warning("Shop update validation failed: %s", serializer.errors)
@@ -707,26 +811,56 @@ class LoginView(APIView):
         user = self._find_local_user(email, password)
         if user:
             shop = self._get_shop(user, email)
-            if shop and not shop.supabase_user_id:
-                try:
-                    cloud = self._supabase_login(email, password)
-                    if cloud.get('ok'):
-                        c_data = cloud['data']
-                        c_user = c_data.get('user') or {}
-                        c_uid = c_user.get('id')
-                        if c_uid:
-                            shop.supabase_user_id = c_uid
-                            shop.save(update_fields=['supabase_user_id'])
-                            self._ensure_supabase_profile(
-                                c_uid,
-                                c_data.get('access_token'),
+
+            def _sync_local_login_bg():
+                access_token = None
+                if shop and not shop.supabase_user_id:
+                    try:
+                        cloud = self._supabase_login(email, password)
+                        if cloud.get('ok'):
+                            c_data = cloud['data']
+                            c_user = c_data.get('user') or {}
+                            c_uid = c_user.get('id')
+                            access_token = c_data.get('access_token')
+                            if c_uid:
+                                if not Shop.objects.filter(supabase_user_id=c_uid).exclude(pk=shop.pk).exists():
+                                    shop.supabase_user_id = c_uid
+                                    shop.save(update_fields=['supabase_user_id'])
+                                self._ensure_supabase_profile(
+                                    c_uid,
+                                    access_token,
+                                    email,
+                                    shop,
+                                    c_user.get('user_metadata') or {},
+                                )
+                        elif cloud.get('rejected'):
+                            # Account was created locally while offline; register it in Supabase now.
+                            cloud_reg = RegisterView.sync_account_to_supabase(
                                 email,
-                                shop,
-                                c_user.get('user_metadata') or {},
+                                password,
+                                shop.name or 'My Jewellery Shop',
+                                shop.owner_name or '',
+                                shop.phone or '',
                             )
-                except Exception as sync_err:
-                    logger.debug(f"[LoginView] Background profile backfill notice: {sync_err}")
+                            c_uid = cloud_reg.get('user_id')
+                            access_token = cloud_reg.get('access_token')
+                            if c_uid and not Shop.objects.filter(supabase_user_id=c_uid).exclude(pk=shop.pk).exists():
+                                shop.supabase_user_id = c_uid
+                                shop.save(update_fields=['supabase_user_id'])
+                    except Exception as sync_err:
+                        logger.debug(f"[LoginView] Background profile backfill notice: {sync_err}")
+
+                if shop:
+                    pending_items = SyncQueue.objects.filter(
+                        model_name='Shop',
+                        object_id=str(shop.id),
+                        status__in=['pending', 'failed'],
+                    ).order_by('created_at')
+                    for q_item in pending_items:
+                        process_sync_queue_item(q_item.id, bearer_token=access_token)
+
             self._touch_license()
+            _run_in_bg(_sync_local_login_bg, wait_timeout=2.0)
             return self._success(user, shop, email, source="local")
 
         cloud = self._supabase_login(email, password)
@@ -1043,14 +1177,38 @@ class RegisterView(APIView):
 
 
 
-        # Optional background sync to Supabase (non-blocking)
-        try:
-            cloud = self._sync_to_supabase(email, password, shop_name, owner_name, mobile_number)
-            if cloud.get('user_id'):
-                shop.supabase_user_id = cloud['user_id']
-                shop.save(update_fields=['supabase_user_id'])
-        except Exception as cloud_err:
-            logger.info(f"[RegisterView] Supabase sync notice: {cloud_err}")
+        queue_item = SyncQueue.objects.create(
+            model_name='Shop',
+            object_id=str(shop.id),
+            action='create',
+            payload={
+                'email': email,
+                'shop_name': shop_name,
+                'owner_name': owner_name,
+                'mobile_number': mobile_number,
+            },
+        )
+
+        # Simultaneous background sync to Supabase (never blocks offline registration)
+        def _sync_register_bg():
+            try:
+                cloud = self._sync_to_supabase(email, password, shop_name, owner_name, mobile_number)
+                c_uid = cloud.get('user_id')
+                queue_item.attempts += 1
+                if c_uid:
+                    if not Shop.objects.filter(supabase_user_id=c_uid).exclude(pk=shop.pk).exists():
+                        shop.supabase_user_id = c_uid
+                        shop.save(update_fields=['supabase_user_id'])
+                    queue_item.status = 'synced'
+                    queue_item.last_error = None
+                else:
+                    queue_item.status = 'failed'
+                    queue_item.last_error = 'Supabase sync deferred (offline or unreachable).'
+                queue_item.save(update_fields=['status', 'attempts', 'last_error', 'updated_at'])
+            except Exception as cloud_err:
+                logger.info(f"[RegisterView] Supabase sync notice: {cloud_err}")
+
+        _run_in_bg(_sync_register_bg, wait_timeout=2.0)
 
         refresh = RefreshToken.for_user(user_obj)
         refresh['email'] = user_obj.email
@@ -1071,7 +1229,8 @@ class RegisterView(APIView):
             "shop": ShopSerializer(shop, context={'request': request}).data,
         }, status=status.HTTP_201_CREATED)
 
-    def _sync_to_supabase(self, email, password, shop_name, owner_name, mobile_number):
+    @classmethod
+    def sync_account_to_supabase(cls, email, password, shop_name, owner_name, mobile_number):
         """Best-effort cloud sync. Never raises; always returns a dict."""
         result = {'synced': False}
 
@@ -1098,33 +1257,71 @@ class RegisterView(APIView):
                 timeout=8,
             )
 
+            body = {}
+            try:
+                body = res.json() if res.content else {}
+            except ValueError:
+                body = {}
+
             if res.status_code not in (200, 201):
+                msg = str(body.get('msg') or body.get('message') or body.get('error_description') or '').lower()
+                if res.status_code in (400, 422) and ('already' in msg or 'exists' in msg):
+                    return cls._fallback_signin_and_sync(email, password, shop_name, owner_name, mobile_number, result)
                 logger.warning(f"[RegisterView] Supabase signup failed: {res.status_code} {res.text[:300]}")
                 return result
 
-            body = res.json()
-            user_data = body.get('user') or {}
+            user_data = body.get('user') or (body if isinstance(body, dict) and body.get('id') else {})
             session = body.get('session') or {}
 
             if user_data.get('identities') == []:
-                logger.warning(f"[RegisterView] {email} already exists in Supabase")
-                return result
+                logger.warning(f"[RegisterView] {email} already exists in Supabase; attempting login sync")
+                return cls._fallback_signin_and_sync(email, password, shop_name, owner_name, mobile_number, result)
 
             result['user_id'] = user_data.get('id')
             result['access_token'] = body.get('access_token') or session.get('access_token')
             result['refresh_token'] = body.get('refresh_token') or session.get('refresh_token')
-            result['synced'] = True
+            result['synced'] = bool(result['user_id'])
 
             if result['user_id']:
-                self._sync_profile(result['user_id'], result['access_token'],
-                                   email, shop_name, owner_name, mobile_number)
+                cls._sync_profile_static(result['user_id'], result['access_token'],
+                                         email, shop_name, owner_name, mobile_number)
 
         except Exception as e:
             logger.error(f"[RegisterView] Supabase sync error: {e}")
 
         return result
 
-    def _sync_profile(self, user_id, access_token, email, shop_name, owner_name, mobile_number):
+    @classmethod
+    def _fallback_signin_and_sync(cls, email, password, shop_name, owner_name, mobile_number, result):
+        """If the user already exists in Supabase, sign in with matching credentials and sync profile."""
+        try:
+            login_res = requests.post(
+                f"{supabase_url}/auth/v1/token?grant_type=password",
+                json={"email": email, "password": password},
+                headers={"apikey": anon_key, "Content-Type": "application/json"},
+                timeout=8,
+            )
+            if login_res.status_code != 200:
+                logger.warning(f"[RegisterView] Existing Supabase user login fallback failed: {login_res.status_code}")
+                return result
+            login_body = login_res.json()
+            user_data = login_body.get('user') or {}
+            result['user_id'] = user_data.get('id')
+            result['access_token'] = login_body.get('access_token')
+            result['refresh_token'] = login_body.get('refresh_token')
+            result['synced'] = bool(result['user_id'])
+            if result['user_id']:
+                cls._sync_profile_static(result['user_id'], result['access_token'],
+                                         email, shop_name, owner_name, mobile_number)
+        except Exception as e:
+            logger.warning(f"[RegisterView] Existing Supabase user login fallback error: {e}")
+        return result
+
+    def _sync_to_supabase(self, email, password, shop_name, owner_name, mobile_number):
+        return self.sync_account_to_supabase(email, password, shop_name, owner_name, mobile_number)
+
+    @staticmethod
+    def _sync_profile_static(user_id, access_token, email, shop_name, owner_name, mobile_number):
         bearer_token = service_key or access_token
         if not bearer_token:
             logger.warning("[RegisterView] No token available for profile sync, skipping")
@@ -1156,13 +1353,16 @@ class RegisterView(APIView):
             if patch.status_code in (200, 204) and rows:
                 return
 
-            post = requests.post(url, json={**profile, 'id': user_id},
-                                 headers={**headers, 'Prefer': 'resolution=merge-duplicates'}, timeout=8)
+            post = requests.post(f"{url}?on_conflict=id", json={**profile, 'id': user_id},
+                                 headers={**headers, 'Prefer': 'resolution=merge-duplicates,return=representation'}, timeout=8)
             if post.status_code not in (200, 201, 204):
                 logger.error(f"[RegisterView] Profile upsert failed: {post.status_code} {post.text[:300]}")
 
         except Exception as e:
             logger.error(f"[RegisterView] Profile sync error: {e}")
+
+    def _sync_profile(self, user_id, access_token, email, shop_name, owner_name, mobile_number):
+        return self._sync_profile_static(user_id, access_token, email, shop_name, owner_name, mobile_number)
 
 
 class CustomTokenRefreshView(TokenRefreshView):

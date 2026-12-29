@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+﻿import { useState, useEffect, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -164,7 +164,6 @@ export default function Dashboard() {
         currency: orderData.order.currency,
         name: 'JewelloSoft',
         description: `${orderData.plan.name} Subscription`,
-        image: '/logo.png',
         order_id: orderData.gateway_order_id,
         handler: async (response) => {
           try {
@@ -202,7 +201,7 @@ export default function Dashboard() {
           contact: user?.mobile_number || ''
         },
         theme: {
-          color: '#C9A84C'
+          color: '#8a6a3f'
         },
         modal: {
           ondismiss: () => {
@@ -276,20 +275,20 @@ export default function Dashboard() {
         }}
       >
         <Link to="/" className="text-decoration-none d-inline-flex align-items-center gap-2">
-          <img src="/logo.png" alt="JewelloSoft" style={{ width: '32px', height: 'auto' }} />
+          <img src="/logo.png" alt="" className="brand-logo" />
           <span className="brand-name fs-5">JewelloSoft</span>
         </Link>
 
         <div className="d-flex align-items-center gap-2">
           <Link to="/" className="btn btn-outline-secondary btn-sm px-3 rounded-pill text-decoration-none">
-            <i className="bi bi-house me-1"></i> Home
+            <i className="fa-solid fa-house me-1"></i> Home
           </Link>
           <button
             type="button"
             className="btn btn-danger btn-sm px-3 rounded-pill"
             onClick={handleLogout}
           >
-            <i className="bi bi-box-arrow-right me-1"></i> Logout
+            <i className="fa-solid fa-right-from-bracket me-1"></i> Logout
           </button>
         </div>
       </header>
@@ -303,7 +302,7 @@ export default function Dashboard() {
             <span>{feedback.message}</span>
             <button
               type="button"
-              className="btn-close btn-close-white ms-2"
+              className="btn-close ms-2"
               aria-label="Close"
               onClick={() => setFeedback({ type: '', message: '' })}
             ></button>
@@ -362,7 +361,7 @@ export default function Dashboard() {
                   setIsEditing(true);
                 }}
               >
-                <i className="bi bi-pencil-square me-1"></i> Edit Profile
+                <i className="fa-solid fa-pen-to-square me-1"></i> Edit Profile
               </button>
             ) : null}
           </div>
@@ -566,7 +565,7 @@ export default function Dashboard() {
 
               {scheduledSubscription && (
                 <div className="p-3 mt-3 rounded-3 bg-info-subtle text-info border border-info-subtle d-flex align-items-center gap-2 small">
-                  <i className="bi bi-calendar2-check-fill fs-5"></i>
+                  <i className="fa-solid fa-calendar-check fs-5"></i>
                   <div>
                     <strong>Scheduled Change: </strong>
                     <span>{scheduledSubscription.plan_name} is scheduled to activate on {formatDate(scheduledSubscription.starts_at)} after your current cycle completes.</span>
@@ -577,7 +576,7 @@ export default function Dashboard() {
           ) : (
             <div className="p-4 rounded-4 text-center" style={{ background: 'var(--bg-elevated)', border: '1px dashed var(--border-color)' }}>
               <div className="fs-2 text-gold mb-2">
-                <i className="bi bi-gem"></i>
+                <i className="fa-solid fa-gem"></i>
               </div>
               <h5 style={{ color: 'var(--text-primary)' }}>No Active Paid Subscription</h5>
               <p className="small mx-auto mb-0" style={{ color: 'var(--text-secondary)', maxWidth: '500px' }}>
@@ -661,7 +660,7 @@ export default function Dashboard() {
                       <ul className="list-unstyled small mb-4">
                         {features.map((item, idx) => (
                           <li key={idx} className="mb-2 d-flex align-items-start gap-2" style={{ color: 'var(--text-secondary)' }}>
-                            <i className="bi bi-check-circle-fill text-gold mt-1"></i>
+                            <i className="fa-solid fa-circle-check text-gold mt-1"></i>
                             <span>{item}</span>
                           </li>
                         ))}
@@ -709,7 +708,7 @@ export default function Dashboard() {
             </div>
 
             <div className="table-responsive">
-              <table className="table table-dark table-hover align-middle mb-0" style={{ background: 'transparent' }}>
+              <table className="table table-hover align-middle mb-0" style={{ background: 'transparent' }}>
                 <thead>
                   <tr style={{ borderColor: 'var(--border-color)' }}>
                     <th scope="col" className="small" style={{ color: 'var(--text-muted)' }}>INVOICE</th>

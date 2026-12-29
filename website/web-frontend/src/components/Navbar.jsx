@@ -1,142 +1,159 @@
-import { useState, useEffect } from 'react';
+﻿import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 
 export default function Navbar({ onOpenDownload }) {
-  const [scrolled, setScrolled] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
+  const [hideNav, setHideNav] = useState(false);
   const { isAuthenticated, logout, user } = useAuth();
 
   useEffect(() => {
-    const handleScroll = () => {
-      setScrolled(window.scrollY > 60);
+    const footer = document.querySelector('.site-footer');
+    if (!footer) return;
+
+    let frame = null;
+    const update = () => {
+      frame = null;
+      const nextHidden = footer.getBoundingClientRect().top < 120;
+      setHideNav(nextHidden);
+      if (nextHidden) setNavOpen(false);
     };
 
-    window.addEventListener('scroll', handleScroll, { passive: true });
-    handleScroll();
+    const onScroll = () => {
+      if (frame === null) frame = requestAnimationFrame(update);
+    };
 
-    return () => window.removeEventListener('scroll', handleScroll);
+    update();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll);
+
+    return () => {
+      if (frame !== null) cancelAnimationFrame(frame);
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+    };
   }, []);
+
+  const closeMenu = () => setNavOpen(false);
 
   const handleNavClick = (e, targetId) => {
     e.preventDefault();
     setNavOpen(false);
     const element = document.querySelector(targetId);
     if (!element) return;
-    const navbarHeight = document.getElementById('mainNavbar')?.offsetHeight || 80;
-    const top = element.getBoundingClientRect().top + window.scrollY - navbarHeight - 16;
+    const top = element.getBoundingClientRect().top + window.scrollY - 88;
     window.scrollTo({ top, behavior: 'smooth' });
   };
 
+  const links = [
+    { href: '#features', label: 'Features' },
+    { href: '#how-it-works', label: 'How It Works' },
+    { href: '#security', label: 'Security' },
+    { href: '#faq', label: 'FAQ' },
+    { href: '#feedback', label: 'Contact' }
+  ];
+
   return (
-    <nav className={`navbar navbar-expand-lg fixed-top js-navbar ${scrolled ? 'scrolled' : ''}`} id="mainNavbar">
-      <div className="container">
-        <Link className="navbar-brand brand-logo" to="/" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>
-          <img src="/logo.png" alt="JewelloSoft" style={{ width: '32px', height: 'auto' }} />
-          <span className="brand-name">JewelloSoft</span>
+    <header
+      className={`site-header ${hideNav ? 'is-hidden' : ''}`}
+      id="mainNavbar"
+      aria-hidden={hideNav || undefined}
+      inert={hideNav ? '' : undefined}
+    >
+      <nav className="site-nav" aria-label="Main navigation">
+        <Link
+          className="brand"
+          to="/"
+          onClick={() => {
+            setNavOpen(false);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+        >
+          <img src="/logo.png" alt="" className="brand-logo" />
+          <span>JewelloSoft</span>
         </Link>
 
-        <button
-          className="navbar-toggler"
-          type="button"
-          aria-expanded={navOpen}
-          aria-label="Toggle navigation"
-          onClick={() => setNavOpen(!navOpen)}
-        >
-          <i className="bi bi-list text-gold fs-4"></i>
-        </button>
+        <ul className={`nav-links ${navOpen ? 'is-open' : ''}`} id="primary-navigation">
+          {links.map((link) => (
+            <li key={link.href}>
+              <a href={link.href} onClick={(e) => handleNavClick(e, link.href)}>
+                {link.label}
+              </a>
+            </li>
+          ))}
 
-        <div className={`collapse navbar-collapse ${navOpen ? 'show' : ''}`} id="navMenu">
-          <ul className="navbar-nav ms-auto align-items-lg-center gap-lg-1">
-            <li className="nav-item">
-              <a className="nav-link" href="#features" onClick={(e) => handleNavClick(e, '#features')}>
-                Features
-              </a>
-            </li>
-            <li className="nav-item">
-              <a className="nav-link" href="#how-it-works" onClick={(e) => handleNavClick(e, '#how-it-works')}>
-                How It Works
-              </a>
-            </li>
-            <li className="nav-item">
-              <a className="nav-link" href="#security" onClick={(e) => handleNavClick(e, '#security')}>
-                Security
-              </a>
-            </li>
-            <li className="nav-item">
-              <a className="nav-link" href="#faq" onClick={(e) => handleNavClick(e, '#faq')}>
-                FAQ
-              </a>
-            </li>
-            <li className="nav-item">
-              <a className="nav-link" href="#feedback" onClick={(e) => handleNavClick(e, '#feedback')}>
-                Feedback
-              </a>
-            </li>
-
+          <li className="nav-mobile-only">
             {isAuthenticated ? (
               <>
-                <li className="nav-item ms-lg-2">
-                  <Link
-                    to="/profile"
-                    className="nav-link d-inline-flex align-items-center gap-1 text-gold fw-medium"
-                    onClick={() => setNavOpen(false)}
-                  >
-                    <i className="bi bi-person-circle"></i>
-                    <span>{user?.shop_name || 'Profile'}</span>
-                  </Link>
-                </li>
-                <li className="nav-item ms-lg-1">
-                  <button
-                    type="button"
-                    className="btn btn-outline-danger btn-sm px-3 rounded-pill"
-                    onClick={() => {
-                      setNavOpen(false);
-                      logout();
-                    }}
-                  >
-                    Logout
-                  </button>
-                </li>
+                <Link to="/profile" onClick={closeMenu}>
+                  {user?.shop_name || 'Profile'}
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeMenu();
+                    logout();
+                  }}
+                >
+                  Log out
+                </button>
               </>
             ) : (
-              <>
-                <li className="nav-item ms-lg-2">
-                  <Link
-                    to="/login"
-                    className="nav-link text-gold fw-medium"
-                    onClick={() => setNavOpen(false)}
-                  >
-                    Sign In
-                  </Link>
-                </li>
-                <li className="nav-item ms-lg-1">
-                  <Link
-                    to="/register"
-                    className="btn btn-gold-outline btn-sm px-3 rounded-pill text-decoration-none"
-                    onClick={() => setNavOpen(false)}
-                  >
-                    Register
-                  </Link>
-                </li>
-              </>
+              <Link to="/login" onClick={closeMenu}>
+                Sign in
+              </Link>
             )}
+          </li>
+        </ul>
 
-            <li className="nav-item ms-lg-2">
+        <div className="nav-actions">
+          {isAuthenticated ? (
+            <>
+              <Link to="/profile" className="nav-link-btn" onClick={closeMenu}>
+                {user?.shop_name || 'Profile'}
+              </Link>
               <button
                 type="button"
-                className="btn btn-gold btn-sm px-3 rounded-pill"
+                className="nav-link-btn"
                 onClick={() => {
-                  setNavOpen(false);
-                  onOpenDownload();
+                  closeMenu();
+                  logout();
                 }}
               >
-                Download Free
+                Log out
               </button>
-            </li>
-          </ul>
+            </>
+          ) : (
+            <Link to="/login" className="nav-link-btn" onClick={closeMenu}>
+              Sign in
+            </Link>
+          )}
+
+          <button
+            type="button"
+            className="nav-download"
+            onClick={() => {
+              closeMenu();
+              onOpenDownload();
+            }}
+          >
+            <i className="fa-brands fa-windows" aria-hidden="true"></i>
+            <span className="nav-download-long">Start for free now</span>
+            <span className="nav-download-short">Start free</span>
+          </button>
+
+          <button
+            type="button"
+            className="nav-toggle"
+            aria-label="Toggle navigation"
+            aria-expanded={navOpen}
+            aria-controls="primary-navigation"
+            onClick={() => setNavOpen(!navOpen)}
+          >
+            <i className={`fa-solid ${navOpen ? 'fa-xmark' : 'fa-bars'}`} aria-hidden="true"></i>
+          </button>
         </div>
-      </div>
-    </nav>
+      </nav>
+    </header>
   );
 }

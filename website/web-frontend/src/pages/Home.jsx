@@ -1,18 +1,16 @@
 import { useState, useEffect } from 'react';
-import ThemeSwitcher from '../components/ThemeSwitcher';
 import Navbar from '../components/Navbar';
 import Hero from '../components/Hero';
-import MarqueeStrip from '../components/MarqueeStrip';
 import About from '../components/About';
 import Features from '../components/Features';
 import Why from '../components/Why';
 import HowItWorks from '../components/HowItWorks';
 import Security from '../components/Security';
 import FAQ from '../components/FAQ';
-import CTA from '../components/CTA';
 import Feedback from '../components/Feedback';
 import Footer from '../components/Footer';
 import DownloadModal from '../components/DownloadModal';
+import { useScrollMotion } from '../hooks/useScrollMotion';
 
 export default function Home() {
   const [downloadModalOpen, setDownloadModalOpen] = useState(false);
@@ -22,6 +20,8 @@ export default function Home() {
     downloadUrl: 'https://github.com/SudeeptoBhakat/Jewellosoft/releases/latest',
     releasePage: 'https://github.com/SudeeptoBhakat/Jewellosoft/releases/latest'
   });
+
+  useScrollMotion();
 
   useEffect(() => {
     async function fetchRelease() {
@@ -42,63 +42,28 @@ export default function Home() {
 
         setReleaseInfo({ version, size, downloadUrl, releasePage });
       } catch {
+        // Keep the default release details if GitHub is unreachable.
       }
     }
 
     fetchRelease();
   }, []);
 
-  useEffect(() => {
-    const targets = document.querySelectorAll(
-      '.animate-fadein, .animate-fadein-delay, .animate-slide-left, .animate-slide-right'
-    );
-
-    if (!('IntersectionObserver' in window)) {
-      targets.forEach((el) => {
-        el.style.opacity = '1';
-        el.style.transform = 'none';
-      });
-      return;
-    }
-
-    targets.forEach((el) => {
-      el.style.opacity = '0';
-      el.style.animationPlayState = 'paused';
-    });
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting) {
-            entry.target.style.opacity = '';
-            entry.target.style.animationPlayState = 'running';
-            observer.unobserve(entry.target);
-          }
-        });
-      },
-      { threshold: 0.12, rootMargin: '0px 0px -40px 0px' }
-    );
-
-    targets.forEach((el) => observer.observe(el));
-
-    return () => observer.disconnect();
-  }, []);
-
   return (
     <>
-      <ThemeSwitcher />
+      <a className="skip-link" href="#main-content">Skip to content</a>
       <Navbar onOpenDownload={() => setDownloadModalOpen(true)} />
-      <Hero onOpenDownload={() => setDownloadModalOpen(true)} releaseInfo={releaseInfo} />
-      <MarqueeStrip />
-      <About />
-      <Features />
-      <Why />
-      <HowItWorks />
-      <Security />
-      <FAQ />
-      <CTA onOpenDownload={() => setDownloadModalOpen(true)} releaseInfo={releaseInfo} />
-      <Feedback />
-      <Footer />
+      <main id="main-content">
+        <Hero onOpenDownload={() => setDownloadModalOpen(true)} />
+        <About />
+        <Features />
+        <Why />
+        <HowItWorks />
+        <Security />
+        <FAQ />
+        <Feedback />
+      </main>
+      <Footer onOpenDownload={() => setDownloadModalOpen(true)} releaseInfo={releaseInfo} />
       <DownloadModal
         isOpen={downloadModalOpen}
         onClose={() => setDownloadModalOpen(false)}
